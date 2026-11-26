@@ -1679,7 +1679,7 @@ class TestExport:
             f"{XERO_API_URL}/BankTransactions",
             headers={
                 'Xero-Tenant-Id': 't1',
-                'If-Modified-Since': 'Fri, 15 Mar 2024 00:00:00 GMT',
+                'If-Modified-Since': 'Wed, 15 Mar 2023 00:00:00 GMT',
             },
             params={'page': '2', 'pageSize': '1000'},
             reply=200,
@@ -1845,7 +1845,7 @@ class TestExport:
             f"{XERO_API_URL}/BankTransactions",
             headers={
                 'Xero-Tenant-Id': 't1',
-                'If-Modified-Since': 'Thu, 16 Mar 2023 00:00:00 GMT',
+                'If-Modified-Since': 'Wed, 15 Mar 2023 00:00:00 GMT',
             },
             params={'page': '2', 'pageSize': '1000'},
             reply=200,
@@ -1926,7 +1926,7 @@ class TestExport:
             f"{XERO_API_URL}/BankTransactions",
             headers={
                 'Xero-Tenant-Id': 't1',
-                'If-Modified-Since': 'Sun, 19 Mar 2023 00:00:00 GMT',
+                'If-Modified-Since': 'Wed, 15 Mar 2023 00:00:00 GMT',
             },
             params={'page': '2', 'pageSize': '1000'},
             reply=200,
