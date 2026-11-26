@@ -205,7 +205,8 @@ class BankTransactionsExport(Export):
     def items(
         self, manager: Any, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
-        self.latest = latest
+        # A copy, so every page is requested with the same If-Modified-Since:
+        self.latest = dict(latest) if latest is not None else None
         original_latest = cast(datetime, latest['UpdatedDateUTC']) if latest is not None else None
         for item in self._raw_items(manager, latest):
             if original_latest is not None and item['UpdatedDateUTC'] <= original_latest:
