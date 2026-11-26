@@ -239,7 +239,7 @@ def export(
             credentials.tenant_id = tenant_id
 
             latest_path = tenant_path / "latest.json"
-            latest = LatestData.load(latest_path) if update else LatestData()
+            latest = LatestData.load(latest_path)
 
             counter_manager = enlighten.get_manager()
             for endpoint in endpoints:
@@ -250,12 +250,12 @@ def export(
                         desc=f'{tenant_name}: {endpoint}',
                         unit='items exported',
                     )
-                    for row in counter(exporter.items(manager, latest=latest.pop(endpoint, None))):
-                        files.write(
-                            row,
-                            tenant_path / exporter.name(row, split),
-                            append=update and exporter.supports_update,
-                        )
+                    previous = latest.pop(endpoint, None)
+                    cursor = previous if update else None
+                    # Appending without a cursor would duplicate everything already exported:
+                    append = cursor is not None and exporter.supports_update
+                    for row in counter(exporter.items(manager, latest=cursor)):
+                        files.write(row, tenant_path / exporter.name(row, split), append=append)
                     if exporter.latest:
                         latest[endpoint] = exporter.latest
                     counter.refresh()

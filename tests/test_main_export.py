@@ -1108,6 +1108,124 @@ class TestExport:
             }
         )
 
+    def test_export_subset_keeps_other_endpoints_latest(
+        self, tmp_path: Path, pook: Any, check_files: FileChecker
+    ) -> None:
+        tenant_path = tmp_path / "Tenant 1"
+        add_tenants_response(pook, [{'tenantId': "t1", 'tenantName': "Tenant 1"}])
+
+        self.write_json(
+            tenant_path / 'latest.json',
+            {
+                "Journals": {"JournalDate": "2023-03-15T00:00:00+00:00", "JournalNumber": 1},
+                "BankTransactions": {"UpdatedDateUTC": "2023-03-15T00:00:00+00:00"},
+            },
+        )
+
+        pook.get(
+            f"{XERO_API_URL}/Journals",
+            headers={'Xero-Tenant-Id': "t1"},
+            params={'offset': '0'},
+            reply=200,
+            response_json={
+                'Status': 'OK',
+                'Journals': [
+                    {
+                        'JournalID': 'j1',
+                        'JournalDate': '/Date(1678838400000+0000)/',
+                        'JournalNumber': 1,
+                    },  # 2023-03-15
+                    {
+                        'JournalID': 'j2',
+                        'JournalDate': '/Date(1678924800000+0000)/',
+                        'JournalNumber': 2,
+                    },  # 2023-03-16
+                ],
+            },
+        )
+        pook.get(
+            f"{XERO_API_URL}/Journals",
+            headers={'Xero-Tenant-Id': "t1"},
+            params={'offset': '2'},
+            reply=200,
+            response_json={'Status': 'OK', 'Journals': []},
+        )
+
+        run_cli(tmp_path, 'export', '--path', str(tmp_path), 'journals')
+
+        check_files(
+            {
+                'Tenant 1/tenant.json': '{"tenantId": "t1", "tenantName": "Tenant 1"}\n',
+                'Tenant 1/journals-2023-03.jsonl': (
+                    '{"JournalID": "j1", "JournalDate": "2023-03-15T00:00:00+00:00", "JournalNumber": 1}\n'
+                    '{"JournalID": "j2", "JournalDate": "2023-03-16T00:00:00+00:00", "JournalNumber": 2}\n'
+                ),
+                'Tenant 1/latest.json': dedent('''\
+                    {
+                      "BankTransactions": {
+                        "UpdatedDateUTC": "2023-03-15T00:00:00+00:00"
+                      },
+                      "Journals": {
+                        "JournalDate": "2023-03-16T00:00:00+00:00",
+                        "JournalNumber": 2
+                      }
+                    }'''),
+            }
+        )
+
+    def test_export_update_without_latest_rewrites(
+        self, tmp_path: Path, pook: Any, check_files: FileChecker
+    ) -> None:
+        tenant_path = tmp_path / "Tenant 1"
+        add_tenants_response(pook, [{'tenantId': "t1", 'tenantName': "Tenant 1"}])
+
+        self.write_json(
+            tenant_path / "journals-2023-03.jsonl",
+            {"JournalID": "j1", "JournalDate": "2023-03-15T00:00:00+00:00", "JournalNumber": 1},
+        )
+
+        pook.get(
+            f"{XERO_API_URL}/Journals",
+            headers={'Xero-Tenant-Id': "t1"},
+            params={'offset': '0'},
+            reply=200,
+            response_json={
+                'Status': 'OK',
+                'Journals': [
+                    {
+                        'JournalID': 'j1',
+                        'JournalDate': '/Date(1678838400000+0000)/',
+                        'JournalNumber': 1,
+                    },  # 2023-03-15
+                ],
+            },
+        )
+        pook.get(
+            f"{XERO_API_URL}/Journals",
+            headers={'Xero-Tenant-Id': "t1"},
+            params={'offset': '1'},
+            reply=200,
+            response_json={'Status': 'OK', 'Journals': []},
+        )
+
+        run_cli(tmp_path, 'export', '--path', str(tmp_path), '--update', 'journals')
+
+        check_files(
+            {
+                'Tenant 1/tenant.json': '{"tenantId": "t1", "tenantName": "Tenant 1"}\n',
+                'Tenant 1/journals-2023-03.jsonl': (
+                    '{"JournalID": "j1", "JournalDate": "2023-03-15T00:00:00+00:00", "JournalNumber": 1}\n'
+                ),
+                'Tenant 1/latest.json': dedent('''\
+                    {
+                      "Journals": {
+                        "JournalDate": "2023-03-15T00:00:00+00:00",
+                        "JournalNumber": 1
+                      }
+                    }'''),
+            }
+        )
+
     def test_export_update_contacts_new_data(
         self, tmp_path: Path, pook: Any, check_files: FileChecker, snapshot: SnapshotFixture
     ) -> None:
