@@ -235,3 +235,61 @@ def test_python_exporter_defers_without_cli_wrapper() -> None:
         expected='Rate limit requires deferral; retry in at least 2 seconds. Export incomplete.',
     )
     compare(actual=error.value.exit_code, expected=75)
+
+
+@pytest.mark.parametrize('endpoint', ['Invoices', 'CreditNotes', 'ManualJournals'])
+def test_document_pages_respect_configured_wait(
+    tmp_path: Path, pook: Any, endpoint: str, check_files: FileChecker, staging_root: Path
+) -> None:
+    add_tenants_response(pook)
+    pook.get(
+        f'{XERO_API_URL}/{endpoint}',
+        params={'page': '1', 'pageSize': '1000'},
+        reply=429,
+        response_headers={'Retry-After': '2'},
+    )
+    sleeper = Mock(side_effect=AssertionError('Configured wait requires immediate deferral'))
+    with replace_in_module(sleep, sleeper, module=export):
+        result = run_cli(
+            tmp_path,
+            'export',
+            endpoint,
+            '--path',
+            str(tmp_path),
+            '--rate-limit-max-wait',
+            '1',
+            expected_return_code=75,
+        )
+    sleeper.assert_not_called()
+    compare(
+        actual=result.output,
+        expected=retained_notice(staging_root)
+        + f'Error: {endpoint}: Rate limit requires deferral; retry in at least 2 seconds. Export incomplete.\n',
+    )
+    check_files({})
+
+
+@pytest.mark.parametrize('endpoint', ['Invoices', 'CreditNotes', 'ManualJournals'])
+def test_document_pages_keep_retrying_short_limits(
+    tmp_path: Path, pook: Any, endpoint: str
+) -> None:
+    add_tenants_response(pook)
+    pook.get(
+        f'{XERO_API_URL}/{endpoint}',
+        params={'page': '1', 'pageSize': '1000'},
+        reply=429,
+        times=6,
+        response_headers={'Retry-After': '1'},
+    )
+    pook.get(
+        f'{XERO_API_URL}/{endpoint}',
+        params={'page': '1', 'pageSize': '1000'},
+        reply=200,
+        response_json={'Status': 'OK', endpoint: []},
+    )
+    sleeper = Mock()
+    with replace_in_module(sleep, sleeper, module=export):
+        result = run_cli(tmp_path, 'export', endpoint, '--path', str(tmp_path))
+    compare(actual=sleeper.call_args_list, expected=[call(1)] * 6)
+    compare(actual=result.output, expected='')
+    compare(actual=(tmp_path / 'Tenant 1/latest.json').read_text(), expected='{}')

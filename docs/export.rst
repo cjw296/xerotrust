@@ -16,6 +16,12 @@ What can't be exported
 
   __ https://developer.xero.com/documentation/api/accounting/expenseclaims
 
+* **Employees** and other payroll data - Xero `removed`__ the Accounting API's ``Employees``
+  endpoint when it retired Global Pay Run. Payroll data lives in Xero's separate, region-specific
+  Payroll APIs, which need their own OAuth scopes and are not covered by ``xerotrust``.
+
+  __ https://developer.xero.com/changelog
+
 * **Custom reports** - Xero's `reports API`__ has no support for either running custom reports
   or exporting their configuration.
 
@@ -103,6 +109,20 @@ __ https://jsonlines.org/
 
 For the complete file structure, see :doc:`usage`.
 
+Document line details
+---------------------
+
+Invoices, CreditNotes and ManualJournals are retrieved using pagination, which includes
+the line details omitted by Xero's unpaged collection responses. Every page is fetched
+until an empty page is returned, with rate-limit retries applied to each page.
+
+Exports made with older versions may contain empty ``LineItems`` or ``JournalLines``
+arrays even for documents with nonzero totals. Re-export these endpoints to replace
+that summary-only data. These endpoints are fetched in full even with ``--update``.
+
+Document pages use the same endpoint staging and retry policy described under
+:ref:`rate-limits-and-safe-retries` below.
+
 
 What can be exported
 --------------------
@@ -144,13 +164,14 @@ Export of the following types of content has been implemented:
 
 * **Organisations** - Organization profile and settings
 * **Users** - User accounts and permissions
-* **Employees** - Employee records
 * **BrandingThemes** - Invoice branding themes
 * **ContactGroups** - Contact grouping configurations
 
 If something you need is missing, it should be easy enough to add, please file
 a `feature request <https://github.com/cjw296/xerotrust/issues>`_.
 
+
+.. _rate-limits-and-safe-retries:
 
 Rate limits and safe retries
 ----------------------------
