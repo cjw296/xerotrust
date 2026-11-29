@@ -20,6 +20,7 @@ from .exceptions import XeroAPIException
 
 SCOPES = [
     XeroScopes.OFFLINE_ACCESS,
+    XeroScopes.ASSETS_READ,
     XeroScopes.ACCOUNTING_TRANSACTIONS_READ,
     XeroScopes.ACCOUNTING_CONTACTS_READ,
     XeroScopes.ACCOUNTING_JOURNALS_READ,
@@ -111,14 +112,17 @@ async def _authenticate(client_id: str, host: str, port: int) -> OAuth2PKCECrede
 
 
 def authenticate(
-    client_id: str, host: str = "localhost", port: int = 12010
+    client_id: str,
+    host: str = "localhost",
+    port: int = 12010,
 ) -> OAuth2PKCECredentials:
     return asyncio.run(_authenticate(client_id, host, port))
 
 
 def credentials_from_file(path: Path) -> OAuth2PKCECredentials:
     data = json.loads(path.read_text())
-    credentials = OAuth2PKCECredentials(**data, scope=SCOPES)
+    # Refresh with the granted scopes, including explicitly authorised optional APIs.
+    credentials = OAuth2PKCECredentials(**data, scope=data['token'].get('scope', SCOPES))
     credentials._init_oauth(data['token'])
     if credentials.expired():
         try:

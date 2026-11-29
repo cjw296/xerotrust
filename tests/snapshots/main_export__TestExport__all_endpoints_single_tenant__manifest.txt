@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "complete": true,
+  "status_counts": {
+    "DRAFT": 0,
+    "REGISTERED": 0,
+    "DISPOSED": 0
+  },
+  "asset_details": 0,
+  "asset_types": 0,
+  "files": {
+    "assets.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "types.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "settings.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  }
+}
