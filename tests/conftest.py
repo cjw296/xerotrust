@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from testfixtures import replace_in_module
 
-from xerotrust import main
+from xerotrust import main, read_api
 from xerotrust.authentication import credentials_from_file
 
 from .helpers import FileChecker, SAMPLE_CREDENTIALS
@@ -20,5 +20,8 @@ def check_files(tmp_path: Path) -> FileChecker:
 def mock_credentials_from_file() -> Iterator[Mock]:
     mock = Mock(spec=credentials_from_file)
     mock.return_value = SAMPLE_CREDENTIALS
-    with replace_in_module(credentials_from_file, mock, module=main):
+    with (
+        replace_in_module(credentials_from_file, mock, module=main),
+        replace_in_module(credentials_from_file, mock, module=read_api),
+    ):
         yield mock

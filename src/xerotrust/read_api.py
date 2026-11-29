@@ -1,9 +1,15 @@
-"""Bounded, authenticated GET requests for optional Xero backup APIs."""
+"""Authenticated GET requests for Xero APIs not supported by pyxero's managers.
+
+pyxero 0.9.5 has no Assets manager. Its Accounting manager targets api.xro/2.0
+and unwraps Accounting collections, whereas Assets uses assets.xro/1.0 with
+raw objects/lists and pagination metadata. Reuse pyxero OAuth credentials while
+preserving these complete responses, bounded transport retries and quota signals.
+"""
 
 import json
 from pathlib import Path
 from time import sleep
-from typing import Any, Iterator
+from typing import Any
 
 import requests
 
@@ -11,7 +17,6 @@ from .authentication import credentials_from_file
 
 BASES = {
     'assets': 'https://api.xero.com/assets.xro/1.0/',
-    'files': 'https://api.xero.com/files.xro/1.0/',
 }
 
 
@@ -76,17 +81,6 @@ class ReadAPI:
     def json(self, resource: str, params: dict[str, str | int] | None = None) -> Any:
         with self.get(resource, params) as response:
             return response.json()
-
-
-def tenants(path: Path) -> Iterator[tuple[Path, str]]:
-    """Use the tenant metadata from a preceding accounting export."""
-    found = sorted(path.glob('*/tenant.json'))
-    if not found:
-        raise ValueError('No exported tenant.json files found; run export first')
-    for metadata in found:
-        if metadata.parent.is_symlink():
-            raise ValueError('Tenant directories must not be symlinks')
-        yield metadata.parent, str(json.loads(metadata.read_text())['tenantId'])
 
 
 def write_json(path: Path, value: Any) -> None:

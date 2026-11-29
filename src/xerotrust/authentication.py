@@ -20,6 +20,7 @@ from .exceptions import XeroAPIException
 
 SCOPES = [
     XeroScopes.OFFLINE_ACCESS,
+    XeroScopes.ASSETS_READ,
     XeroScopes.ACCOUNTING_TRANSACTIONS_READ,
     XeroScopes.ACCOUNTING_CONTACTS_READ,
     XeroScopes.ACCOUNTING_JOURNALS_READ,
@@ -82,15 +83,13 @@ async def callback(
     return templates.TemplateResponse(request=request, name="success.html")
 
 
-async def _authenticate(
-    client_id: str, host: str, port: int, extra_scopes: tuple[str, ...] = ()
-) -> OAuth2PKCECredentials:
+async def _authenticate(client_id: str, host: str, port: int) -> OAuth2PKCECredentials:
     credentials = OAuth2PKCECredentials(
         client_id,
         client_secret="PLACEHOLDER",
         port=port,
         callback_uri=f"http://{host}:{port}/",
-        scope=[*SCOPES, *extra_scopes],
+        scope=SCOPES,
     )
     credentials_context.set(credentials)
     challenge = str(
@@ -116,9 +115,8 @@ def authenticate(
     client_id: str,
     host: str = "localhost",
     port: int = 12010,
-    extra_scopes: tuple[str, ...] = (),
 ) -> OAuth2PKCECredentials:
-    return asyncio.run(_authenticate(client_id, host, port, extra_scopes))
+    return asyncio.run(_authenticate(client_id, host, port))
 
 
 def credentials_from_file(path: Path) -> OAuth2PKCECredentials:

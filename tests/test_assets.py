@@ -1,162 +1,307 @@
+import hashlib
 import json
+import time
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
-from testfixtures import ShouldRaise, compare, replace_in_module
+from testfixtures import compare
 
-from xerotrust import assets, read_api
+from xerotrust import assets
 from xerotrust.assets import export_assets
+from xerotrust.authentication import SCOPES
+from xerotrust.read_api import APIError, ReadAPI
 
-from .helpers import run_cli
+from .helpers import add_tenants_response, run_cli
+
+BASE = 'https://api.xero.com/assets.xro/1.0/'
 
 
 def collection(status: str, page: int = 1, pages: int = 1, total: int = 1) -> dict[str, Any]:
     return {
         'pagination': {'page': page, 'pageCount': pages, 'itemCount': total},
-        'items': [
-            {
-                'assetId': f'{status}-{page}',
-                'assetStatus': status.title(),
-                'bookDepreciationDetail': {'currentBookValue': 12.34},
-            }
-        ],
+        'items': [{'assetId': f'{status}-{page}', 'assetStatus': status.title()}],
     }
 
 
-def responses() -> list[Any]:
+@pytest.fixture()
+def auth(tmp_path: Path) -> Path:
+    path = tmp_path / 'auth.json'
+    path.write_text(
+        json.dumps(
+            {
+                'client_id': 'CLIENT_ID',
+                'client_secret': 'FOO',
+                'token': {
+                    'access_token': 'test_token',
+                    'expires_at': time.time() + 3600,
+                    'scope': SCOPES,
+                },
+            }
+        )
+    )
+    return path
+
+
+@pytest.fixture()
+def api(auth: Path) -> ReadAPI:
+    return ReadAPI(auth, 't1', 'assets')
+
+
+def add_page(pook: Any, status: str, page: int, data: Any, tenant: str = 't1') -> None:
+    pook.get(
+        BASE + 'Assets',
+        params={'status': status, 'page': str(page), 'pageSize': '200'},
+        headers={'Xero-tenant-id': tenant, 'Authorization': 'Bearer test_token'},
+        reply=200,
+        response_json=data,
+    )
+
+
+def add_collections(pook: Any, tenant: str = 't1') -> list[dict[str, Any]]:
     pages = [
-        collection('DRAFT', 1, 2, 2),
-        collection('DRAFT', 2, 2, 2),
-        collection('REGISTERED'),
-        collection('DISPOSED'),
+        ('DRAFT', 1, collection('DRAFT', 1, 2, 2)),
+        ('DRAFT', 2, collection('DRAFT', 2, 2, 2)),
+        ('REGISTERED', 1, collection('REGISTERED')),
+        ('DISPOSED', 1, collection('DISPOSED')),
     ]
-    details = [
-        dict(row, description='Synthetic asset detail', originalInvoiceId='invoice-1', metaData={})
-        for page in pages
-        for row in page['items']
-    ]
+    for status, page, data in pages:
+        add_page(pook, status, page, data, tenant)
     return [
-        *pages,
-        *details,
-        [{'assetTypeId': 'type-1'}],
-        {'assetNumberPrefix': 'FA-'},
+        dict(row, description='Synthetic detail', originalInvoiceId='invoice-1', metaData={})
+        for _, _, data in pages
+        for row in data['items']
     ]
 
 
-def test_assets_all_statuses_and_pages(tmp_path: Path) -> None:
-    api = Mock(spec=read_api.ReadAPI)
-    api.json.side_effect = responses()
-    manifest = export_assets(api, tmp_path)
+def add_details(pook: Any, details: list[dict[str, Any]], tenant: str = 't1') -> None:
+    for detail in details:
+        pook.get(
+            BASE + f"Assets/{detail['assetId']}",
+            headers={'Xero-tenant-id': tenant},
+            reply=200,
+            response_json=detail,
+        )
+
+
+def add_responses(pook: Any, tenant: str = 't1') -> list[dict[str, Any]]:
+    details = add_collections(pook, tenant)
+    add_details(pook, details, tenant)
+    pook.get(
+        BASE + 'AssetTypes',
+        headers={'Xero-tenant-id': tenant},
+        reply=200,
+        response_json=[{'assetTypeId': 'type-1'}],
+    )
+    pook.get(
+        BASE + 'Settings',
+        headers={'Xero-tenant-id': tenant},
+        reply=200,
+        response_json={'assetNumberPrefix': 'FA-'},
+    )
+    return details
+
+
+def test_assets_all_statuses_and_pages(tmp_path: Path, api: ReadAPI, pook: Any) -> None:
+    details = add_responses(pook)
+    destination = tmp_path / 'export'
+    manifest = export_assets(api, destination)
     compare(manifest['status_counts'], expected={'DRAFT': 2, 'REGISTERED': 1, 'DISPOSED': 1})
     compare(manifest['asset_types'], expected=1)
     compare(manifest['asset_details'], expected=4)
+    compare(json.loads((destination / 'assets.json').read_text()), expected=details)
     compare(
-        json.loads((tmp_path / 'assets.json').read_text()),
-        expected=responses()[4:8],
-    )
-    compare(list(manifest['files']), expected=['assets.json', 'types.json', 'settings.json'])
-    compare(
-        api.json.call_args_list[1].args,
-        expected=('Assets', {'status': 'DRAFT', 'page': 2, 'pageSize': 200}),
+        json.loads((destination / 'types.json').read_text()), expected=[{'assetTypeId': 'type-1'}]
     )
     compare(
-        [call.args for call in api.json.call_args_list[4:8]],
-        expected=[
-            ('Assets/DRAFT-1',),
-            ('Assets/DRAFT-2',),
-            ('Assets/REGISTERED-1',),
-            ('Assets/DISPOSED-1',),
-        ],
+        json.loads((destination / 'settings.json').read_text()),
+        expected={'assetNumberPrefix': 'FA-'},
     )
+    compare(
+        manifest['files'],
+        expected={
+            name: hashlib.sha256((destination / name).read_bytes()).hexdigest()
+            for name in ('assets.json', 'types.json', 'settings.json')
+        },
+    )
+    compare(json.loads((destination / 'manifest.json').read_text()), expected=manifest)
+    assert pook.isdone()
 
 
-def test_empty_register_is_explicit(tmp_path: Path) -> None:
-    api = Mock(spec=read_api.ReadAPI)
-    api.json.side_effect = [
-        {'pagination': {'page': 1, 'pageCount': 0, 'itemCount': 0}, 'items': []}
-    ] * 3 + [[], {}]
+def test_empty_register_is_explicit(tmp_path: Path, api: ReadAPI, pook: Any) -> None:
+    for status in assets.STATUSES:
+        add_page(
+            pook,
+            status,
+            1,
+            {'pagination': {'page': 1, 'pageCount': 0, 'itemCount': 0}, 'items': []},
+        )
+    pook.get(BASE + 'AssetTypes', reply=200, response_json=[])
+    pook.get(BASE + 'Settings', reply=200, response_json={})
     manifest = export_assets(api, tmp_path)
     compare(manifest['status_counts'], expected=dict.fromkeys(assets.STATUSES, 0))
     compare(json.loads((tmp_path / 'assets.json').read_text()), expected=[])
+    assert pook.isdone()
 
 
 @pytest.mark.parametrize(
-    'failure',
+    'pagination,items,message',
     [
-        'count',
-        'page',
-        'changed',
-        'early',
-        'duplicate',
-        'status',
-        'types',
-        'settings',
-        'http',
-        'detail_type',
-        'detail_id',
-        'detail_status',
-        'detail_http',
+        ({'page': 2, 'pageCount': 2, 'itemCount': 2}, [], 'pagination changed or was malformed'),
+        ({'page': 1, 'pageCount': 2, 'itemCount': 2}, {}, 'pagination changed or was malformed'),
+        ({'page': 1, 'pageCount': 2, 'itemCount': 2}, [], 'ended before its advertised last page'),
+        ({'page': 1, 'pageCount': 1, 'itemCount': 1}, [], 'count does not match'),
+        (
+            {'page': 1, 'pageCount': 1, 'itemCount': 1},
+            [{'assetId': 'a', 'assetStatus': 'Disposed'}],
+            'status does not match',
+        ),
     ],
 )
-def test_incomplete_export_has_no_manifest(tmp_path: Path, failure: str) -> None:
-    data = responses()
-    if failure == 'count':
-        data[1]['items'] = []
-    elif failure == 'page':
-        data[0]['pagination']['page'] = 2
-    elif failure == 'changed':
-        data[1]['pagination']['itemCount'] = 3
-    elif failure == 'early':
-        data[0]['items'] = []
-    elif failure == 'duplicate':
-        data[1]['items'] = data[0]['items']
-    elif failure == 'status':
-        data[0]['items'][0]['assetStatus'] = 'Disposed'
-    elif failure == 'types':
-        data[-2] = [None]
-    elif failure == 'settings':
-        data[-1] = []
-    elif failure == 'detail_type':
-        data[4] = []
-    elif failure == 'detail_id':
-        data[4]['assetId'] = 'unexpected'
-    elif failure == 'detail_status':
-        data[4]['assetStatus'] = 'Disposed'
-    elif failure == 'detail_http':
-        data[4] = read_api.APIError('synthetic detail request failure')
-    else:
-        data[1] = read_api.APIError('synthetic request failure')
+def test_invalid_first_page(
+    tmp_path: Path, api: ReadAPI, pook: Any, pagination: dict[str, int], items: Any, message: str
+) -> None:
+    add_page(pook, 'DRAFT', 1, {'pagination': pagination, 'items': items})
     (tmp_path / 'manifest.json').write_text('{"complete":true}')
-    api = Mock(spec=read_api.ReadAPI)
-    api.json.side_effect = data
-    with pytest.raises((ValueError, read_api.APIError)):
+    with pytest.raises(ValueError, match=message):
         export_assets(api, tmp_path)
-    compare((tmp_path / 'manifest.json').exists(), expected=False)
+    assert not (tmp_path / 'manifest.json').exists()
 
 
-def test_command(tmp_path: Path) -> None:
-    tenant = tmp_path / 'Synthetic Tenant'
-    tenant.mkdir()
-    (tenant / 'tenant.json').write_text('{"tenantId":"tenant-1"}')
-    factory = Mock()
-    factory.return_value.json.side_effect = responses()
-    with replace_in_module(read_api.ReadAPI, factory, module=assets):
-        result = run_cli(tmp_path / 'auth', 'export-assets', '--path', str(tmp_path))
+@pytest.mark.parametrize(
+    'second,message',
+    [
+        (collection('DRAFT', 2, 2, 3), 'pagination changed or was malformed'),
+        (
+            {
+                'pagination': {'page': 2, 'pageCount': 2, 'itemCount': 2},
+                'items': collection('DRAFT')['items'],
+            },
+            'Duplicate asset ID',
+        ),
+    ],
+)
+def test_invalid_later_page(
+    tmp_path: Path, api: ReadAPI, pook: Any, second: dict[str, Any], message: str
+) -> None:
+    add_page(pook, 'DRAFT', 1, collection('DRAFT', 1, 2, 2))
+    add_page(pook, 'DRAFT', 2, second)
+    with pytest.raises(ValueError, match=message):
+        export_assets(api, tmp_path)
+    assert not (tmp_path / 'manifest.json').exists()
+
+
+@pytest.mark.parametrize(
+    'detail', [[], {'assetId': 'wrong'}, {'assetId': 'DRAFT-1', 'assetStatus': 'Disposed'}]
+)
+def test_invalid_detail(tmp_path: Path, api: ReadAPI, pook: Any, detail: Any) -> None:
+    add_collections(pook)
+    pook.get(BASE + 'Assets/DRAFT-1', reply=200, response_json=detail)
+    with pytest.raises(ValueError, match='Asset detail does not match'):
+        export_assets(api, tmp_path)
+    assert not (tmp_path / 'manifest.json').exists()
+
+
+@pytest.mark.parametrize('types,settings', [({}, {}), ([None], {}), ([], [])])
+def test_invalid_types_or_settings(
+    tmp_path: Path, api: ReadAPI, pook: Any, types: Any, settings: Any
+) -> None:
+    add_details(pook, add_collections(pook))
+    pook.get(BASE + 'AssetTypes', reply=200, response_json=types)
+    pook.get(BASE + 'Settings', reply=200, response_json=settings)
+    with pytest.raises(ValueError, match='Malformed asset types or settings'):
+        export_assets(api, tmp_path)
+    assert not (tmp_path / 'manifest.json').exists()
+
+
+def test_collection_http_failure(tmp_path: Path, api: ReadAPI, pook: Any) -> None:
+    add_page(pook, 'DRAFT', 1, collection('DRAFT', 1, 2, 2))
+    pook.get(BASE + 'Assets', params={'status': 'DRAFT', 'page': '2', 'pageSize': '200'}, reply=403)
+    with pytest.raises(APIError, match='HTTP 403'):
+        export_assets(api, tmp_path)
+    assert not (tmp_path / 'manifest.json').exists()
+
+
+def test_detail_http_failure(tmp_path: Path, api: ReadAPI, pook: Any) -> None:
+    add_collections(pook)
+    pook.get(BASE + 'Assets/DRAFT-1', reply=403)
+    with pytest.raises(APIError, match='HTTP 403'):
+        export_assets(api, tmp_path)
+    assert not (tmp_path / 'manifest.json').exists()
+
+
+def test_command_without_prior_export(tmp_path: Path, auth: Path, pook: Any) -> None:
+    add_tenants_response(pook)
+    details = add_responses(pook)
+    root = tmp_path / 'new-export'
+    result = run_cli(auth, 'export-assets', '--path', str(root))
     compare(result.output, expected='Fixed assets: 4 assets, 1 types\n')
-    factory.assert_called_once_with(tmp_path / 'auth', 'tenant-1', 'assets')
+    compare(
+        json.loads((root / 'Tenant 1/tenant.json').read_text()),
+        expected={'id': 'bad', 'tenantId': 't1', 'tenantName': 'Tenant 1'},
+    )
+    compare(json.loads((root / 'Tenant 1/fixed-assets/assets.json').read_text()), expected=details)
+    assert pook.isdone()
 
 
-def test_no_tenants(tmp_path: Path) -> None:
-    with ShouldRaise(ValueError('No exported tenant.json files found; run export first')):
-        list(read_api.tenants(tmp_path))
+def test_command_tenant_selection(tmp_path: Path, auth: Path, pook: Any) -> None:
+    add_tenants_response(
+        pook, [{'tenantId': 't1', 'tenantName': 'One'}, {'tenantId': 't2', 'tenantName': 'Two'}]
+    )
+    add_responses(pook, 't2')
+    root = tmp_path / 'export'
+    run_cli(auth, 'export-assets', '--tenant', 't2', '--path', str(root))
+    compare(sorted(p.name for p in root.iterdir()), expected=['Two'])
+    assert pook.isdone()
 
 
-def test_symlink_tenant(tmp_path: Path) -> None:
-    source = tmp_path / 'source'
-    source.mkdir()
-    (source / 'tenant.json').write_text('{}')
-    (tmp_path / 'linked').symlink_to(source, target_is_directory=True)
-    with ShouldRaise(ValueError('Tenant directories must not be symlinks')):
-        list(read_api.tenants(tmp_path))
+def test_unknown_tenant(tmp_path: Path, auth: Path, pook: Any) -> None:
+    add_tenants_response(pook)
+    result = run_cli(
+        auth,
+        'export-assets',
+        '--tenant',
+        'unknown',
+        '--path',
+        str(tmp_path),
+        expected_return_code=1,
+    )
+    compare(result.output, expected='Error: Unknown connected tenant: unknown\n')
+
+
+@pytest.mark.parametrize('name', ['../outside', '/absolute', '.'])
+def test_unsafe_tenant_name(tmp_path: Path, auth: Path, pook: Any, name: str) -> None:
+    add_tenants_response(pook, [{'tenantId': 't1', 'tenantName': name}])
+    with pytest.raises(ValueError, match='Tenant directory must stay within'):
+        run_cli(auth, 'export-assets', '--path', str(tmp_path))
+
+
+def test_symlink_tenant(tmp_path: Path, auth: Path, pook: Any) -> None:
+    root = tmp_path / 'export'
+    root.mkdir()
+    (root / 'Tenant 1').symlink_to(tmp_path, target_is_directory=True)
+    add_tenants_response(pook)
+    with pytest.raises(ValueError, match='Tenant directory must stay within'):
+        run_cli(auth, 'export-assets', '--path', str(root))
+
+
+@pytest.mark.parametrize('update', [False, True])
+def test_normal_export_fixed_assets(tmp_path: Path, auth: Path, pook: Any, update: bool) -> None:
+    add_tenants_response(pook)
+    details = add_responses(pook)
+    root = tmp_path / 'export'
+    root.mkdir()
+    args = ['--update'] if update else []
+    run_cli(auth, 'export', 'fixedassets', '--tenant', 't1', '--path', str(root), *args)
+    compare(json.loads((root / 'Tenant 1/fixed-assets/assets.json').read_text()), expected=details)
+    compare(json.loads((root / 'Tenant 1/latest.json').read_text()), expected={})
+    assert pook.isdone()
+
+
+def test_permission_failure_does_not_report_success(tmp_path: Path, auth: Path, pook: Any) -> None:
+    add_tenants_response(pook)
+    pook.get(BASE + 'Assets', params={'status': 'DRAFT', 'page': '1', 'pageSize': '200'}, reply=403)
+    with pytest.raises(APIError, match='HTTP 403'):
+        run_cli(auth, 'export', 'fixedassets', '--path', str(tmp_path))
+    assert not (tmp_path / 'Tenant 1/latest.json').exists()
+    assert not (tmp_path / 'Tenant 1/fixed-assets/manifest.json').exists()

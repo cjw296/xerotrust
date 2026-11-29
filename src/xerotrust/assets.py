@@ -7,7 +7,8 @@ from typing import Any
 
 import click
 
-from .read_api import ReadAPI, tenants, write_json
+from .authentication import credentials_from_file
+from .read_api import ReadAPI, write_json
 
 STATUSES = ('DRAFT', 'REGISTERED', 'DISPOSED')
 
@@ -91,15 +92,31 @@ def export_assets(api: ReadAPI, destination: Path) -> dict[str, Any]:
 @click.command('export-assets')
 @click.option(
     '--path',
-    type=click.Path(path_type=Path, exists=True, file_okay=False),
-    required=True,
-    help='Accounting export root containing tenant directories; use a fresh staging directory.',
+    type=click.Path(path_type=Path, file_okay=False, writable=True),
+    default=Path.cwd(),
+    help='Export root; tenant directories are created as needed.',
+)
+@click.option(
+    '--tenant', 'tenant_ids', multiple=True, help='Tenant ID; defaults to all connected tenants.'
 )
 @click.pass_obj
-def command(auth: Path, path: Path) -> None:
-    """Add fixed assets, asset types and settings to an accounting export."""
-    for directory, tenant in tenants(path):
-        manifest = export_assets(ReadAPI(auth, tenant, 'assets'), directory / 'fixed-assets')
+def command(auth: Path, path: Path, tenant_ids: tuple[str, ...]) -> None:
+    """Export fixed assets directly from connected tenants, without a prior export."""
+    credentials = credentials_from_file(auth)
+    connected = {tenant['tenantId']: tenant for tenant in credentials.get_tenants()}
+    for tenant_id in tenant_ids or connected:
+        if tenant_id not in connected:
+            raise click.ClickException(f'Unknown connected tenant: {tenant_id}')
+        tenant = connected[tenant_id]
+        directory = path / tenant['tenantName']
+        if (
+            directory.is_symlink()
+            or not directory.resolve().is_relative_to(path.resolve())
+            or directory.resolve() == path.resolve()
+        ):
+            raise ValueError('Tenant directory must stay within the export root without symlinks')
+        write_json(directory / 'tenant.json', tenant)
+        manifest = export_assets(ReadAPI(auth, tenant_id, 'assets'), directory / 'fixed-assets')
         click.echo(
             f"Fixed assets: {sum(manifest['status_counts'].values())} assets, {manifest['asset_types']} types"
         )
