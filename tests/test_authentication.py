@@ -159,6 +159,8 @@ async def test_async_authenticate_success(
         result = await asyncio.wait_for(task, timeout=1)
 
     mock_open.assert_called_once_with(StringComparison(XERO_OAUTH2_AUTHORIZE_URL + ".+"))
+    compare(SCOPES.count('assets.read'), expected=1)
+    assert 'assets.read' in mock_open.call_args.args[0]
     compare(response.status_code, expected=200, suffix=response.text)
     compare(
         result,
@@ -244,8 +246,13 @@ class TestCredentialsFromFile:
         compare(credentials.client_secret, expected=auth_data['client_secret'])
         compare(credentials.token, expected=auth_data['token'])
 
-    def test_load_expired_credentials_refresh_success(self, tmp_path: Path, pook: Any) -> None:
+    @pytest.mark.parametrize('assets', [False, True])
+    def test_load_expired_credentials_refresh_success(
+        self, tmp_path: Path, pook: Any, assets: bool
+    ) -> None:
         auth_data = self.make_auth_data(expires_at=time.time() - 1)
+        if not assets:
+            auth_data['token']['scope'] = [scope for scope in SCOPES if scope != 'assets.read']
         auth_path = tmp_path / "auth.json"
         auth_path.write_text(json.dumps(auth_data))
 
@@ -254,7 +261,7 @@ class TestCredentialsFromFile:
             'refresh_token': 'new_refresh_token',
             # if expires_in is in here, here oauthlib populates expires_at from it!
             'expires_at': 1234.5678,
-            'scope': SCOPES,
+            'scope': auth_data['token']['scope'],
         }
         # Mock the refresh token endpoint
         (

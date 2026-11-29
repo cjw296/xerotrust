@@ -124,10 +124,68 @@ An export still writes directly to its destination. A failed request can leave p
 files there, so a completed export should be validated before replacing a known-good backup.
 
 
+Fixed assets
+------------
+
+``xerotrust export`` includes fixed assets, asset types and settings by default.
+``xerotrust login`` requests ``assets.read`` alongside the accounting scopes. Existing
+connections must run ``login`` again and approve that scope before exporting assets;
+refreshing an existing token does not grant new permissions. The old ``login --assets``
+flag remains accepted, but is no longer required.
+
+To export just the register, use ``xerotrust export FixedAssets --path PATH`` or
+``xerotrust export-assets --path PATH``. The standalone command discovers connected
+tenants directly and creates their directories and ``tenant.json`` metadata, so no
+prior accounting export is needed. Use ``--tenant TENANT_ID`` to select a connected
+tenant. Explicit accounting endpoint selections, such as ``export Invoices``, do not
+request assets.
+
+All three asset statuses (draft, registered and disposed) are paged and checked against
+the API's advertised totals. Each asset is then fetched individually because collection
+responses omit fields such as descriptions and original-invoice links. Complete JSON
+responses are preserved under ``fixed-assets/``.
+A manifest containing counts and SHA-256 hashes is written only after all requests succeed.
+Missing permissions, changed pagination, duplicate IDs or request failures make the command
+fail; no complete manifest is published for a failed asset export. Run it in staging
+and validate its manifest before publishing a backup. Fixed assets are always fetched
+in full, including with ``--update``.
+
+The Assets API has a different base URL and response shapes from the Accounting API.
+pyxero 0.9.5 does not provide an Assets manager, so the small ``read_api`` adapter reuses
+its OAuth credentials for authenticated GET requests and preserves the raw JSON and
+pagination metadata. It also bounds transport retries and signals quota exhaustion.
+
+The register reflects what the Assets API exposes; it is not a complete organisation
+restore procedure or an export of reports and asset document attachments.
+
 What can be exported
 --------------------
 
+.. note::
+
+   ``xerotrust export-files --path PATH --cache CACHE`` adds uploaded files and
+   their document associations from the Files API, including the inbox. Run it after
+   an export has created the tenant directories and ``tenant.json`` metadata. The cache
+   must be private and outside the export. Preserve it across failures and daily
+   quota resets. ``--reserve-requests 200`` leaves API capacity for other work.
+
+   Each binary is stored under its UUID, with the original name and complete
+   metadata in ``files/index.json``. Sizes are checked during streaming, and
+   SHA-256 hashes cover both cached content and exported files. Cached binaries
+   are reused only when metadata and local hashes match. Associations are refreshed
+   for every completed export cycle. A quota-limited cycle can span several days;
+   the manifest records its time range and the index records individual check times.
+   This is not an atomic point-in-time view of a changing Xero organisation.
+
+   A missing ``files/manifest.json`` means the export is incomplete, even if some
+   binaries exist. Do not publish it as a completed backup. Daily quota exhaustion
+   stops the command without waiting all day; the next invocation resumes the cycle.
+
 Export of the following types of content has been implemented:
+
+**Fixed Assets:**
+
+* **FixedAssets** - Register details for every status, asset types and settings
 
 **Core Accounting Data:**
 

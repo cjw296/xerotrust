@@ -437,6 +437,20 @@ class TestExport:
             },
         )
 
+        for status in ('DRAFT', 'REGISTERED', 'DISPOSED'):
+            pook.get(
+                'https://api.xero.com/assets.xro/1.0/Assets',
+                headers={'Xero-tenant-id': 't1', 'Authorization': 'Bearer test_token'},
+                params={'status': status, 'page': '1', 'pageSize': '200'},
+                reply=200,
+                response_json={
+                    'pagination': {'page': 1, 'pageCount': 0, 'itemCount': 0},
+                    'items': [],
+                },
+            )
+        pook.get('https://api.xero.com/assets.xro/1.0/AssetTypes', reply=200, response_json=[])
+        pook.get('https://api.xero.com/assets.xro/1.0/Settings', reply=200, response_json={})
+
         run_cli(tmp_path, 'export', '--path', str(tmp_path))
 
         check_files(
@@ -465,6 +479,10 @@ class TestExport:
                 'Tenant 1/batchpayments.jsonl': '{"BatchPaymentID": "bp1", "Reference": "BP-001", "Date": "2023-01-01T00:00:00+00:00", "Amount": 1000.0, "Type": "PAYBATCH", "Status": "AUTHORISED", "UpdatedDateUTC": "2023-01-01T00:00:00+00:00"}\n',
                 'Tenant 1/tenant.json': '{"tenantId": "t1", "tenantName": "Tenant 1"}\n',
                 'Tenant 1/latest.json': snapshot,
+                'Tenant 1/fixed-assets/assets.json': snapshot,
+                'Tenant 1/fixed-assets/types.json': snapshot,
+                'Tenant 1/fixed-assets/settings.json': snapshot,
+                'Tenant 1/fixed-assets/manifest.json': snapshot,
             }
         )
 
