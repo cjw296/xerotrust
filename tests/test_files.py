@@ -210,3 +210,17 @@ def test_cache_must_be_external(tmp_path: Path) -> None:
         expected_return_code=2,
     )
     compare('Cache must be outside' in result.output, expected=True)
+
+
+def test_no_exported_tenants(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match='No exported tenant.json files found'):
+        list(files.tenants(tmp_path))
+
+
+def test_symlink_exported_tenant(tmp_path: Path) -> None:
+    source = tmp_path / 'source'
+    source.mkdir()
+    (source / 'tenant.json').write_text('{}')
+    (tmp_path / 'linked').symlink_to(source, target_is_directory=True)
+    with pytest.raises(ValueError, match='Tenant directories must not be symlinks'):
+        list(files.tenants(tmp_path))

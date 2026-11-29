@@ -1,15 +1,23 @@
 Changes
 =======
 
-Next release
-------------
+1.2.0 (26 Nov 2026)
+-------------------
 
-- Add resumable Files API exports for uploaded attachments, inbox files, metadata,
-  folders and document associations, with size/hash validation and explicit quota failure.
+- ``Invoices``, ``CreditNotes`` and ``ManualJournals`` are now exported using pagination, so their
+  ``LineItems`` and ``JournalLines`` are included. These endpoints are fetched in full even with
+  ``--update``, and exports made with older versions should be re-exported to replace their
+  summary-only data. See :doc:`export` for details.
 
-- Add opt-in fixed-asset register, asset type and settings exports, with all-status
-  pagination and a completion manifest. ``login --assets`` requests read-only permission;
-  token refresh preserves the scopes already granted by the user.
+- Fixed a bug where a full export aborted with a 404 because Xero has removed the Accounting API's
+  ``Employees`` endpoint. It is no longer exported.
+
+- Fixed a bug where ``export --update`` raised a ``KeyError`` when ``latest.json`` was saved before
+  Xero started returning a date field, such as ``CreatedDateUTC`` on accounts.
+
+- Fixed compatibility with click 8.4, which is now the minimum supported version.
+
+Thanks to jakemike1 for the paginated exports.
 
 1.1.0 (2025-07-08)
 ------------------

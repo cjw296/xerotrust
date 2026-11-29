@@ -68,19 +68,16 @@ def test_errors(client: ReadAPI, pook: Any, status: int, attempts: int) -> None:
         client.json('Assets')
 
 
-def test_transport_retry_and_exhaustion(client: ReadAPI) -> None:
-    response = Mock(status_code=200, headers={})
-    get = Mock(side_effect=[requests.ConnectionError(), response])
+def test_transport_retry_and_exhaustion(client: ReadAPI, pook: Any) -> None:
+    pook.get(client.base + 'Assets', error=requests.ConnectionError())
+    pook.get(client.base + 'Assets', headers={'Accept': '*/*'}, reply=200, response_body='binary')
+    with replace_in_module(time.sleep, Mock(), module=read_api):
+        with client.get('Assets', binary=True) as response:
+            compare(response.content, expected=b'binary')
+    pook.get(client.base + 'Assets', error=requests.Timeout(), times=5)
     with (
-        replace_in_module(requests.get, get, module=requests),
-        replace_in_module(time.sleep, Mock(), module=read_api),
-    ):
-        compare(client.get('Assets', binary=True), expected=response)
-    compare(get.call_args.kwargs['headers']['Accept'], expected='*/*')
-    get.side_effect = requests.Timeout()
-    with (
-        replace_in_module(requests.get, get, module=requests),
         replace_in_module(time.sleep, Mock(), module=read_api),
         pytest.raises(APIError, match='five transport attempts'),
     ):
         client.get('Assets')
+    assert pook.isdone()

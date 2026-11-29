@@ -5,12 +5,23 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-from typing import Any
+from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 import click
 
-from .read_api import ReadAPI, tenants, write_json
+from .read_api import ReadAPI, write_json
+
+
+def tenants(path: Path) -> Iterator[tuple[Path, str]]:
+    """Locate tenant metadata for adding Files to an existing export."""
+    found = sorted(path.glob('*/tenant.json'))
+    if not found:
+        raise ValueError('No exported tenant.json files found; run export first')
+    for metadata in found:
+        if metadata.parent.is_symlink():
+            raise ValueError('Tenant directories must not be symlinks')
+        yield metadata.parent, str(json.loads(metadata.read_text())['tenantId'])
 
 
 def now() -> str:
