@@ -27,6 +27,7 @@ and [Claude Code](claude.ai/code) when working with code in this repository.
 - Testing: When using pytest-insta SnapshotFixture, always call snapshot() as a function, not just snapshot. Use: compare(actual, expected=snapshot())
 - Testing: Maintain 100% test coverage for all code
 - Testing: Control dates and times with testfixtures' `mock_datetime`, `mock_date` and `mock_time`, never with hand-written replacements or indirection added for tests
+- Testing: Replace things with testfixtures' `replace_in_module`, `replace_on_class` or `Replacer`, passing the object being replaced, never a dotted path string
 - Docstrings with clear parameter descriptions
 - Automated formatting with ruff
 
