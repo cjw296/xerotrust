@@ -1,15 +1,44 @@
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from click.testing import CliRunner, Result
 from pytest_insta import SnapshotFixture
-from testfixtures import compare
+from click import ClickException
+from testfixtures import TempDir, compare
+from testfixtures.formats import JSON, Format
 from xero.auth import OAuth2PKCECredentials
 
 from xerotrust.authentication import SCOPES
 from xerotrust.main import cli
+
+
+class JSONLines:
+    """
+    A testfixtures format for files with one JSON document per line, such as exports.
+    """
+
+    suffixes: Sequence[str] = ('.jsonl',)
+
+    def parse(self, data: str) -> list[Any]:
+        return [json.loads(line) for line in data.splitlines()]
+
+    def render(self, obj: list[Any]) -> str:
+        return ''.join(json.dumps(item) + '\n' for item in obj)
+
+
+FORMATS: tuple[Format, ...] = (JSON, JSONLines())
+
+
+def check(folder: TempDir, expected: dict[str, Any]) -> None:
+    """
+    Check ``folder`` holds exactly the files in ``expected``, with .json and .jsonl files given as
+    parsed values.
+    """
+    folder.compare(list(expected), files_only=True)
+    compare(expected=expected, actual={name: folder.parse(name) for name in expected})
 
 
 @dataclass
@@ -69,3 +98,106 @@ def add_tenants_response(pook: Any, tenants: list[dict[str, str]] | None = None)
 
 def write_jsonl_file(path: Path, lines: list[dict[str, Any]]) -> None:
     path.write_text('\n'.join(json.dumps(j) for j in lines) + '\n')
+
+
+TENANT = {'tenantId': 't1', 'tenantName': 'Tenant 1'}
+
+
+def in_xero_format(row: dict[str, Any]) -> dict[str, Any]:
+    """
+    Convert the dates in a row as exported into the form Xero's API returns them in.
+    """
+    return {
+        key: f'/Date({int(datetime.fromisoformat(value).timestamp() * 1000)}+0000)/'
+        if 'Date' in key
+        else value
+        for key, value in row.items()
+    }
+
+
+@dataclass
+class Get:
+    """
+    A request to Xero's API, along with the rows it returns or the exception it raises.
+    Rows are given as they are exported.
+    """
+
+    endpoint: str
+    params: dict[str, str] | None = None
+    headers: dict[str, str] | None = None
+    returns: Sequence[dict[str, Any]] = ()
+    raises: BaseException | None = None
+
+    def mock(self, pook: Any) -> None:
+        matching: dict[str, Any] = {}
+        if self.params:
+            matching['params'] = self.params
+        if self.headers:
+            matching['headers'] = self.headers
+        mock = pook.get(
+            f'{XERO_API_URL}/{self.endpoint}',
+            **matching,
+            reply=200,
+            response_json={
+                'Status': 'OK',
+                self.endpoint: [in_xero_format(row) for row in self.returns],
+            },
+        )
+        if self.raises is not None:
+            mock.error(self.raises)
+
+
+@dataclass
+class Scenario:
+    """
+    An export run against a tenant's folder, and what it should leave behind.
+    """
+
+    id: str
+    #: The files in the tenant's folder, with .json and .jsonl files given as parsed values.
+    initial_files: dict[str, Any]
+    #: The requests the export makes to Xero, in order.
+    xero: Sequence[Get]
+    #: The arguments to ``xerotrust export``, other than ``--path``.
+    args: Sequence[str]
+    expected_files: dict[str, Any]
+    expected_exception: BaseException | None = None
+    #: The ``(level, message)`` of each log entry at WARNING and above.
+    expected_logging: Sequence[tuple[str, str]] = ()
+
+
+def size(*rows: dict[str, Any]) -> int:
+    """
+    The number of bytes ``rows`` take up in an exported file.
+    """
+    return len(JSONLines().render(list(rows)))
+
+
+def marker(
+    endpoint: str,
+    mode: str,
+    start: dict[str, Any] | None,
+    lengths: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """
+    The contents of ``exporting.json`` while ``endpoint`` is being exported.
+    """
+    entry: dict[str, Any] = {'mode': mode, 'from': start}
+    if lengths is not None:
+        entry['lengths'] = lengths
+    entry['started'] = '2026-12-02T10:15:00+00:00'
+    entry['pid'] = 1234
+    return {endpoint: entry}
+
+
+def with_note[E: BaseException](exception: E, note: str) -> E:
+    exception.add_note(note)
+    return exception
+
+
+def cannot_undo(endpoint: str, problem: str) -> ClickException:
+    return ClickException(
+        f'Tenant 1/exporting.json shows an export of {endpoint} was interrupted, but {problem}, '
+        'so it cannot be undone automatically. '
+        'Check its files and Tenant 1/latest.json, then delete Tenant 1/exporting.json.'
+    )

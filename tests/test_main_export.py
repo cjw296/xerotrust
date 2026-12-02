@@ -2645,11 +2645,25 @@ class TestExport:
         # The error context should be in the exception notes
         compare(s.raised.__notes__, expected=["while exporting 'Contacts'"])
 
-        # Verify that only the first endpoint was successfully exported before the error
+        # The first endpoint is complete, the second is marked as interrupted:
         check_files(
             {
                 'Tenant 1/tenant.json': '{"tenantId": "t1", "tenantName": "Tenant 1"}\n',
                 'Tenant 1/accounts.jsonl': '{"AccountID": "a1", "Name": "Test Account", "UpdatedDateUTC": "2023-01-01T00:00:00+00:00"}\n',
-                # Note: latest.json should NOT exist because the export failed before completion
+                'Tenant 1/latest.json': dedent('''\
+                    {
+                      "Accounts": {
+                        "UpdatedDateUTC": "2023-01-01T00:00:00+00:00"
+                      }
+                    }'''),
+                'Tenant 1/exporting.json': dedent('''\
+                    {
+                      "Contacts": {
+                        "mode": "full",
+                        "from": null,
+                        "started": "2026-12-02T10:15:00+00:00",
+                        "pid": 1234
+                      }
+                    }'''),
             }
         )
