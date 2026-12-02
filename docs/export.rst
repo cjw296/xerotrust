@@ -97,6 +97,18 @@ This is faster when you already have an existing export.
 
          xerotrust export --update
 
+**Interrupted exports:**
+
+While each type of data is being written, ``exporting.json`` in the tenant's folder records what
+was there before. If an export is interrupted, by an error, Ctrl-C or a crash, the next run uses it
+to undo the partly written data before carrying on: an update is rolled back and fetched again,
+while an interrupted full export of a data type is repeated in full. Data types that were completed
+are kept.
+
+If ``exporting.json`` doesn't match what is on disk, for example because the interruption came just
+after ``latest.json`` was saved, the export stops with an error instead. Check the data type's files
+and ``latest.json``, then delete ``exporting.json`` and run the export again.
+
 File Organisation
 -----------------
 

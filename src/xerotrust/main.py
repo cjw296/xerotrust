@@ -17,7 +17,8 @@ from xero import Xero
 from xerotrust.jsonl import jsonl_stream
 from .authentication import authenticate, credentials_from_file
 from .check import CHECKERS
-from .export import EXPORTS, FileManager, Split, LatestData
+from .exceptions import InterruptedExportError
+from .export import EXPORTS, FileManager, LatestData, Split, mark, recover, unmark
 from .reconcile import RECONCILERS, AccountTotals
 from .transform import TRANSFORMERS, show
 
@@ -235,6 +236,10 @@ def export(
             tenant_data = all_tenant_data[tenant_id]
             tenant_name = tenant_data["tenantName"]
             tenant_path = path / tenant_name
+            try:
+                recover(tenant_path, EXPORTS)
+            except InterruptedExportError as e:
+                raise click.ClickException(str(e))
             files.write(tenant_data, tenant_path / "tenant.json")
             credentials.tenant_id = tenant_id
 
@@ -254,15 +259,24 @@ def export(
                     cursor = previous if update else None
                     # Appending without a cursor would duplicate everything already exported:
                     append = cursor is not None and exporter.supports_update
+                    mark(
+                        tenant_path,
+                        endpoint,
+                        previous,
+                        tenant_path.glob(exporter.files) if append else None,
+                    )
                     for row in counter(exporter.items(manager, latest=cursor)):
                         files.write(row, tenant_path / exporter.name(row, split), append=append)
+                    # Rows must be written out before latest.json says they are there:
+                    files.close()
                     if exporter.latest:
                         latest[endpoint] = exporter.latest
+                    latest.save(latest_path)
+                    unmark(tenant_path)
                     counter.refresh()
                 except Exception as e:
                     e.add_note(f'while exporting {endpoint!r}')
                     raise
-            latest.save(latest_path)
 
 
 @cli.command()
