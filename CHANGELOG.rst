@@ -1,6 +1,22 @@
 Changes
 =======
 
+1.3.0 (4 Dec 2026)
+------------------
+
+- Exports interrupted by an error, Ctrl-C or a crash are now rolled back by the next run: an
+  interrupted update is undone and fetched again, while an interrupted full export of a data type is
+  repeated in full. Completed data types are kept. See :doc:`export` for details.
+
+- Added ``--version`` to report the installed release.
+
+- Fixed a bug where ``export --update`` appended an endpoint's whole history to its existing files
+  when ``latest.json`` had no entry for it, such as after a full export of only some endpoints.
+  ``latest.json`` is now saved as each endpoint completes.
+
+- Fixed a bug where ``export --update`` of bank transactions requested later pages with a
+  later ``If-Modified-Since`` than the first, which could skip transactions.
+
 1.2.0 (26 Nov 2026)
 -------------------
 
