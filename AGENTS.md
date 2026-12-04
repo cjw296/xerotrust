@@ -29,6 +29,7 @@ and [Claude Code](claude.ai/code) when working with code in this repository.
 - Testing: Control dates and times with testfixtures' `mock_datetime`, `mock_date` and `mock_time`, never with hand-written replacements or indirection added for tests
 - Testing: Replace things with testfixtures' `replace_in_module`, `replace_on_class` or `Replacer`, passing the object being replaced, never a dotted path string
 - Testing: Set up files and directories with testfixtures' `TempDir` (the `temp_dir` fixture) using `write`, `dump` and `makedir`. Check a whole export directory with the `check_files` fixture, which supports pytest-insta snapshots; elsewhere check with `TempDir`'s `compare`, `read_text` and `parse`
+- Testing: Keep the testfixtures lower bound in pyproject.toml at its latest release
 - Docstrings with clear parameter descriptions
 - Automated formatting with ruff
 
