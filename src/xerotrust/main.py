@@ -17,8 +17,17 @@ from xero import Xero
 from xerotrust.jsonl import jsonl_stream
 from .authentication import authenticate, credentials_from_file
 from .check import CHECKERS
-from .exceptions import InterruptedExportError
-from .export import EXPORTS, FileManager, LatestData, Split, mark, recover, unmark
+from .exceptions import InterruptedExportError, RateLimitDeferred
+from .export import (
+    DEFAULT_RATE_LIMIT_MAX_WAIT,
+    EXPORTS,
+    FileManager,
+    LatestData,
+    Split,
+    mark,
+    recover,
+    unmark,
+)
 from .reconcile import RECONCILERS, AccountTotals
 from .transform import TRANSFORMERS, show
 
@@ -211,6 +220,13 @@ def explore(
     default=False,
     help='Update the existing export where possible, rather than re-exporting and overwriting',
 )
+@click.option(
+    '--rate-limit-max-wait',
+    type=click.IntRange(min=0),
+    default=DEFAULT_RATE_LIMIT_MAX_WAIT,
+    show_default=True,
+    help='Maximum Retry-After delay to wait for a single rate limit, in seconds.',
+)
 @click.pass_obj
 def export(
     auth_path: Path,
@@ -219,6 +235,7 @@ def export(
     path: Path,
     split: Split,
     update: bool,
+    rate_limit_max_wait: int,
 ) -> None:
     """Export data from Xero API endpoints."""
     credentials = credentials_from_file(auth_path)
@@ -265,7 +282,9 @@ def export(
                         previous,
                         tenant_path.glob(exporter.files) if append else None,
                     )
-                    for row in counter(exporter.items(manager, latest=cursor)):
+                    for row in counter(
+                        exporter.items(manager, latest=cursor, max_wait=rate_limit_max_wait)
+                    ):
                         files.write(row, tenant_path / exporter.name(row, split), append=append)
                     # Rows must be written out before latest.json says they are there:
                     files.close()
@@ -274,6 +293,9 @@ def export(
                     latest.save(latest_path)
                     unmark(tenant_path)
                     counter.refresh()
+                except RateLimitDeferred as e:
+                    e.endpoint = endpoint
+                    raise
                 except Exception as e:
                     e.add_note(f'while exporting {endpoint!r}')
                     raise
