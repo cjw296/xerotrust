@@ -12,7 +12,7 @@ from typing import Callable, Any, IO, Self, TypeAlias, Iterable, ClassVar, cast
 
 from xero.exceptions import XeroRateLimitExceeded
 
-from xerotrust.exceptions import InterruptedExportError
+from xerotrust.exceptions import InterruptedExportError, RateLimitDeferred
 from xerotrust.transform import DateTimeEncoder
 
 Serializer: TypeAlias = Callable[[dict[str, Any]], str]
@@ -183,14 +183,30 @@ def recover(root: Path, exports: Mapping[str, 'Export']) -> None:
 Namer: TypeAlias = Callable[[dict[str, Any]], str]
 
 
+DEFAULT_RATE_LIMIT_MAX_WAIT = 120
+
+
 def retry_on_rate_limit[T, **P](
-    manager_method: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    manager_method: Callable[P, T], max_wait: int, *args: P.args, **kwargs: P.kwargs
 ) -> T:
+    if max_wait < 0:
+        raise ValueError('max_wait must be nonnegative')
     while True:
         try:
             return manager_method(*args, **kwargs)
         except XeroRateLimitExceeded as e:
-            seconds = int(e.response.headers['retry-after'])
+            headers = e.response.headers
+            seconds = int(headers['retry-after'])
+            if seconds < 0:
+                raise ValueError('Retry-After must be nonnegative')
+            if (
+                headers.get('X-Rate-Limit-Problem', '').strip().lower() == 'day'
+                or headers.get('X-DayLimit-Remaining') == '0'
+                or seconds > max_wait
+            ):
+                raise RateLimitDeferred(
+                    f'Rate limit reached. Retry in at least {seconds} seconds. Export incomplete.'
+                ) from e
             logging.warning(f'Rate limit exceeded, waiting {seconds} seconds')
             sleep(seconds)
 
@@ -210,15 +226,19 @@ class Export:
         return self.file_name
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, manager: Any, latest: dict[str, int | datetime] | None, *, max_wait: int
     ) -> Iterable[dict[str, Any]]:
-        return retry_on_rate_limit(manager.all)
+        return retry_on_rate_limit(manager.all, max_wait)
 
     def items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self,
+        manager: Any,
+        latest: dict[str, int | datetime] | None,
+        *,
+        max_wait: int = DEFAULT_RATE_LIMIT_MAX_WAIT,
     ) -> Iterable[dict[str, Any]]:
         self.latest = dict(latest) if latest else {}
-        for item in self._raw_items(manager, latest):
+        for item in self._raw_items(manager, latest, max_wait=max_wait):
             for field in self.latest_fields:
                 value = item.get(field)
                 if value is not None:
@@ -234,10 +254,12 @@ class PagedExport(Export):
     page_size: int = 1000
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, manager: Any, latest: dict[str, int | datetime] | None, *, max_wait: int
     ) -> Iterable[dict[str, Any]]:
         page = 1
-        while entries := retry_on_rate_limit(manager.filter, page=page, pageSize=self.page_size):
+        while entries := retry_on_rate_limit(
+            manager.filter, max_wait, page=page, pageSize=self.page_size
+        ):
             yield from entries
             page += 1
 
@@ -261,10 +283,10 @@ class JournalsExport(Export):
         return item['JournalDate'].strftime(pattern)  # type: ignore[no-any-return]
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, manager: Any, latest: dict[str, int | datetime] | None, *, max_wait: int
     ) -> Iterable[dict[str, Any]]:
         offset = 0 if latest is None else latest.get('JournalNumber', 0)
-        while entries := retry_on_rate_limit(manager.filter, offset=offset):
+        while entries := retry_on_rate_limit(manager.filter, max_wait, offset=offset):
             yield from entries
             offset = entries[-1]['JournalNumber']
 
@@ -282,26 +304,30 @@ class BankTransactionsExport(Export):
         return item['Date'].strftime(pattern)  # type: ignore[no-any-return]
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, manager: Any, latest: dict[str, int | datetime] | None, *, max_wait: int
     ) -> Iterable[dict[str, Any]]:
         page = 1
         while True:
             kwargs: dict[str, Any] = {'page': page, 'pageSize': self.page_size}
             if latest is not None:
                 kwargs['since'] = cast(datetime, latest['UpdatedDateUTC'])
-            entries = retry_on_rate_limit(manager.filter, **kwargs)
+            entries = retry_on_rate_limit(manager.filter, max_wait, **kwargs)
             if not entries:
                 break
             yield from entries
             page += 1
 
     def items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self,
+        manager: Any,
+        latest: dict[str, int | datetime] | None,
+        *,
+        max_wait: int = DEFAULT_RATE_LIMIT_MAX_WAIT,
     ) -> Iterable[dict[str, Any]]:
         # A copy, so every page is requested with the same If-Modified-Since:
         self.latest = dict(latest) if latest is not None else None
         original_latest = cast(datetime, latest['UpdatedDateUTC']) if latest is not None else None
-        for item in self._raw_items(manager, latest):
+        for item in self._raw_items(manager, latest, max_wait=max_wait):
             if original_latest is not None and item['UpdatedDateUTC'] <= original_latest:
                 continue
 

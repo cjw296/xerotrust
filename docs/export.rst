@@ -182,3 +182,16 @@ Export of the following types of content has been implemented:
 If something you need is missing, it should be easy enough to add, please file
 a `feature request <https://github.com/cjw296/xerotrust/issues>`_.
 
+Rate limits
+-----------
+
+If Xero asks the exporter to wait, ``export`` sleeps for the full ``Retry-After``
+interval and retries the request. ``--rate-limit-max-wait`` sets the longest
+individual wait in seconds (default 120). Repeated short waits are allowed.
+Python callers can pass ``max_wait`` to ``exporter.items()``.
+
+If Xero reports an exhausted daily quota or requests a longer wait, the command
+exits immediately with status **75** and reports the endpoint and retry delay.
+For example, a delay of 60 seconds is retried with the default settings, while
+300 seconds results in exit 75. A scheduler can retry the same export after the
+reported delay. The usual interrupted-export recovery applies on that next run.
