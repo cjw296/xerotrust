@@ -212,7 +212,8 @@ class Export:
     def _raw_items(
         self, manager: Any, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
-        return retry_on_rate_limit(manager.all)
+        items: Iterable[dict[str, Any]] = retry_on_rate_limit(manager.all)
+        return items
 
     def items(
         self, manager: Any, latest: dict[str, int | datetime] | None
