@@ -8,7 +8,7 @@ import requests
 
 from .authentication import USER_AGENT, Credentials
 from .exceptions import RateLimitDeferred, XeroResponseError
-from .http import request
+from .http import request, retries
 
 API_URL = 'https://api.xero.com'
 ACCOUNTING_PATH = 'api.xro/2.0'
@@ -91,12 +91,6 @@ class XeroClient:
         self.max_wait = max_wait
         self.tenant_id: str | None = None
 
-    def _authorize(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
-        # This is passed as auth because requests replaces an Authorization header given any other
-        # way with whatever is in ~/.netrc. Exports can outlast a token, so always get a current one:
-        request.headers['Authorization'] = f'Bearer {self.credentials.access_token()}'
-        return request
-
     def get(
         self,
         path: str,
@@ -106,24 +100,36 @@ class XeroClient:
         """
         Make a request, waiting and trying again each time Xero says to slow down.
 
+        Network failures and 5xx responses are also tried again, but only a few times.
+
         :param path: the path below ``https://api.xero.com``, including the API and its version.
         :param params: any query string parameters.
         :param headers: any headers in addition to those needed by every request.
         :raises RateLimitDeferred: if Xero says to wait for longer than ``max_wait``.
         :raises XeroResponseError: if the response is anything other than a success.
+        :raises requests.RequestException: if the network is still failing after the last attempt.
         """
         request_headers = {'Accept': 'application/json', 'User-Agent': USER_AGENT}
         if self.tenant_id is not None:
             request_headers['Xero-Tenant-Id'] = self.tenant_id
         request_headers.update(headers or {})
+        url = f'{API_URL}/{path}'
+
+        # This is passed as auth because requests replaces an Authorization header given any other
+        # way with whatever is in ~/.netrc.
+        def authorize(request: requests.PreparedRequest) -> requests.PreparedRequest:
+            request.headers['Authorization'] = f'Bearer {token}'
+            return request
+
         while True:
-            response = request(
-                'GET',
-                f'{API_URL}/{path}',
-                params=params,
-                headers=request_headers,
-                auth=self._authorize,
-            )
+            for attempt in retries(url):
+                # Exports can outlast a token, so always get a current one. Refreshing it has its own
+                # retries, so don't repeat those here:
+                token = self.credentials.access_token()
+                with attempt:
+                    response = request(
+                        'GET', url, params=params, headers=request_headers, auth=authorize
+                    )
             if response.status_code == 429:
                 seconds = int(response.headers['retry-after'])
                 if self.max_wait is not None and seconds > self.max_wait:

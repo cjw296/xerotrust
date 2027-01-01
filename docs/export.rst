@@ -178,6 +178,14 @@ Export of the following types of content has been implemented:
 If something you need is missing, it should be easy enough to add, please file
 a `feature request <https://github.com/cjw296/xerotrust/issues>`_.
 
+Network problems
+----------------
+
+If Xero can't be reached, stops responding, or returns a 5xx error, ``export`` logs a warning and
+tries the request again, up to four times. It waits 1, 2, 4 and then 8 seconds before each new
+attempt. If the last one fails too, the export stops: see "Interrupted exports" above for what
+happens when you next run it.
+
 Rate limits
 -----------
 

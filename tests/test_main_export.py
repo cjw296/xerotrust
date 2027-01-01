@@ -2582,6 +2582,7 @@ class TestExport:
             }
         )
 
+    @pytest.mark.usefixtures('sleeper')
     def test_export_error_handling_with_endpoint_context(
         self, tmp_path: Path, pook: Any, check_files: FileChecker
     ) -> None:
@@ -2609,6 +2610,7 @@ class TestExport:
         pook.get(
             f"{XERO_API_URL}/Contacts",
             headers={'Xero-Tenant-Id': 't1'},
+            times=5,
             reply=500,
             response_json={'Status': 'ERROR', 'Message': 'Internal Server Error'},
         )

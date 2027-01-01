@@ -1,14 +1,11 @@
-from collections.abc import Iterator
 from operator import attrgetter
 from pathlib import Path
-from time import sleep
 from typing import Any, Callable
 from unittest.mock import Mock, call
 
 import pytest
-from testfixtures import ShouldRaise, compare, replace_in_module
+from testfixtures import ShouldRaise, compare
 
-from xerotrust import client
 from xerotrust.client import XeroClient
 from xerotrust.exceptions import RateLimitDeferred
 
@@ -31,11 +28,7 @@ from .helpers import (
 UNTIL_DAILY_RESET = 33155
 
 
-@pytest.fixture(autouse=True)
-def sleeper() -> Iterator[Mock]:
-    mock = Mock(spec=sleep)
-    with replace_in_module(sleep, mock, module=client):
-        yield mock
+pytestmark = pytest.mark.usefixtures('sleeper')
 
 
 @pytest.mark.parametrize(
