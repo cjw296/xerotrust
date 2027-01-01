@@ -111,8 +111,10 @@ class Credentials:
             for attempt in retries(TOKEN_URL):
                 with attempt:
                     token = request_token(auth=(self.client_id, self.client_secret), **data)
-        except Exception as e:
-            e.add_note("You will need to run `xerotrust login` now!")
+        except XeroResponseError as e:
+            # The OAuth 2.0 error for a refresh token that has expired, been revoked or been used:
+            if 'invalid_grant' in e.response.text:
+                e.add_note("You will need to run `xerotrust login` now!")
             raise
         if 'expires_in' in token:
             token.setdefault('expires_at', time.time() + token['expires_in'])
