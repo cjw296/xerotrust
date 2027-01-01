@@ -34,13 +34,24 @@ EXPIRY_MARGIN = 30
 
 SCOPES = [
     'offline_access',
-    'accounting.transactions.read',
+    'accounting.invoices.read',
+    'accounting.payments.read',
+    'accounting.banktransactions.read',
+    'accounting.manualjournals.read',
     'accounting.contacts.read',
     'accounting.journals.read',
     'accounting.settings.read',
     'files.read',
-    'accounting.reports.read',
+    # Aged reports are left out, as they need a contactId and explore has no way to provide one:
+    'accounting.reports.balancesheet.read',
+    'accounting.reports.banksummary.read',
+    'accounting.reports.budgetsummary.read',
+    'accounting.reports.executivesummary.read',
+    'accounting.reports.profitandloss.read',
+    'accounting.reports.taxreports.read',
+    'accounting.reports.trialbalance.read',
     'accounting.attachments.read',
+    'assets.read',
 ]
 
 

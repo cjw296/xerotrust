@@ -50,15 +50,35 @@ Required Permissions
 The following Xero API scopes are requested:
 
 * ``offline_access`` - Enables refresh tokens for long-term access
-* ``accounting.transactions.read`` - Read access to transactions
+* ``accounting.invoices.read`` - Read access to invoices, credit notes, quotes, purchase orders and
+  repeating invoices
+* ``accounting.payments.read`` - Read access to payments, batch payments, overpayments and
+  prepayments
+* ``accounting.banktransactions.read`` - Read access to bank transactions and transfers
+* ``accounting.manualjournals.read`` - Read access to manual journals
 * ``accounting.contacts.read`` - Read access to contacts
 * ``accounting.journals.read`` - Read access to journals
 * ``accounting.settings.read`` - Read access to accounting settings
 * ``files.read`` - Read access to files
-* ``accounting.reports.read`` - Read access to reports
+* ``accounting.reports.balancesheet.read`` - Read access to balance sheets
+* ``accounting.reports.banksummary.read`` - Read access to the bank summary
+* ``accounting.reports.budgetsummary.read`` - Read access to the budget summary
+* ``accounting.reports.executivesummary.read`` - Read access to the executive summary
+* ``accounting.reports.profitandloss.read`` - Read access to profit and loss
+* ``accounting.reports.taxreports.read`` - Read access to GST and BAS reports
+* ``accounting.reports.trialbalance.read`` - Read access to the trial balance
 * ``accounting.attachments.read`` - Read access to attachments
+* ``assets.read`` - Read access to fixed assets
 
-These scopes provide read-only access to the data needed for exports and checks.
+These scopes provide read-only access to the data needed for exports and checks, and to ``explore``
+reports. Fixed assets can't be exported yet, but permission is requested now so that you won't need to
+log in again when they can.
+
+If you last logged in with version 1.3.0 or earlier, run ``xerotrust login`` again before September
+2027. That's when Xero `stops supporting`__ two of the scopes those versions requested, and refreshing
+a token only keeps the scopes granted when you logged in.
+
+__ https://developer.xero.com/documentation/guides/oauth2/scopes/
 
 Token Storage
 -------------
