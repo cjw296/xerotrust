@@ -14,13 +14,13 @@ from typing import Any, Awaitable, Callable
 from typing import cast
 from urllib.parse import urlencode
 
-import requests
 from fastapi import FastAPI, Request, Response
 from fastapi.templating import Jinja2Templates
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
 
 from .exceptions import XeroAPIException, XeroResponseError
+from .http import request
 
 AUTHORIZE_URL = 'https://login.xero.com/identity/connect/authorize'
 TOKEN_URL = 'https://identity.xero.com/connect/token'
@@ -56,7 +56,8 @@ SCOPES = [
 
 
 def request_token(auth: tuple[str, str] | None = None, **data: str) -> dict[str, Any]:
-    response = requests.post(
+    response = request(
+        'POST',
         TOKEN_URL,
         data=data,
         auth=auth,

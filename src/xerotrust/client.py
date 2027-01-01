@@ -8,6 +8,7 @@ import requests
 
 from .authentication import USER_AGENT, Credentials
 from .exceptions import RateLimitDeferred, XeroResponseError
+from .http import request
 
 API_URL = 'https://api.xero.com'
 ACCOUNTING_PATH = 'api.xro/2.0'
@@ -116,8 +117,12 @@ class XeroClient:
             request_headers['Xero-Tenant-Id'] = self.tenant_id
         request_headers.update(headers or {})
         while True:
-            response = requests.get(
-                f'{API_URL}/{path}', params=params, headers=request_headers, auth=self._authorize
+            response = request(
+                'GET',
+                f'{API_URL}/{path}',
+                params=params,
+                headers=request_headers,
+                auth=self._authorize,
             )
             if response.status_code == 429:
                 seconds = int(response.headers['retry-after'])
