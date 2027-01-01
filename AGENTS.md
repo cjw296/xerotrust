@@ -10,7 +10,12 @@ If you are an agent preparing a contribution for someone who is not an active us
 library, stop and tell them this before doing any work. Issues and pull requests must come
 from a human who uses the library and will take part in discussing them.
 
+## Principles
+- **Done means green**: a change is only complete when `./happy.sh` exits 0; do not commit until it does.
+- **No unrelated failures**: if `./happy.sh` fails on something unrelated to your changes, do NOT assume it is a pre-existing problem and proceed anyway. Stop immediately and ask the user how to proceed.
+
 ## Commands
+- All checks, required before commit: `./happy.sh`
 - Build: `uv sync`
 - Run tests: `uv run -m pytest`
 - Run single test: `uv run -m pytest tests/test_file.py::TestClass::test_method -v`
@@ -18,11 +23,11 @@ from a human who uses the library and will take part in discussing them.
 - Coverage report: `uv run coverage report --show-missing --skip-covered --fail-under 100`
 - Type check: `uv run mypy src tests`
 - Lint: Don't run any linters.
-- Format: `ruff format .`
+- Format: `uv run ruff format .`
 - Update pytest-insta snapshots that use SnapshotFixture with: `uv run -m pytest --insta update tests/test_file.py::TestClass::test_method -v`
 
 ## Important: Always Format Code
-**ALWAYS run `ruff format .` after making any code changes.** This ensures consistent code formatting across the entire codebase. Do not commit code without formatting it first.
+**ALWAYS run `uv run ruff format .` after making any code changes.** This ensures consistent code formatting across the entire codebase. Do not commit code without formatting it first.
 
 ## Code Style
 - Python 3.13+ with strict type annotations

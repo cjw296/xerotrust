@@ -38,6 +38,15 @@ The command line interface can be used from a development environment as follows
 
    uv run xerotrust --help
 
+Running all the checks
+----------------------
+
+This runs everything that needs to pass before a change is committed:
+
+.. code-block:: bash
+
+   ./happy.sh
+
 Running the tests
 -----------------
 
