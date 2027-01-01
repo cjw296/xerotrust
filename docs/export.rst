@@ -27,13 +27,9 @@ What can't be exported
 
   __ https://developer.xero.com/documentation/api/accounting/reports
 
-* **History** and **Notes** for endpoints - `Not supported`__ by the ``pyxero`` library.
+* **History** and **Notes** for endpoints - Not yet implemented.
 
-  __ https://github.com/freakboy3742/pyxero/issues/382
-
-* **Linked Transactions** - `Not supported`__ by the ``pyxero`` library.
-
-  __ https://github.com/freakboy3742/pyxero/issues/383
+* **Linked Transactions** - Not yet implemented.
 
 * **Receipts** - `Deprecated by Xero`__ and no longer supported.
 

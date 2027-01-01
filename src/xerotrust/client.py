@@ -1,18 +1,16 @@
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from importlib.metadata import version
 from time import sleep
 from typing import Any
 
 import requests
-from xero.auth import OAuth2PKCECredentials
 
+from .authentication import USER_AGENT, Credentials
 from .exceptions import XeroResponseError
 
 API_URL = 'https://api.xero.com'
 ACCOUNTING_PATH = 'api.xro/2.0'
-USER_AGENT = f'xerotrust/{version("xerotrust")}'
 
 ACCOUNTING_ENDPOINTS = (
     'Attachments',
@@ -79,10 +77,19 @@ def parse_dates(data: dict[str, Any]) -> dict[str, Any]:
 class XeroClient:
     """
     Makes authenticated, read-only requests to any of Xero's APIs.
+
+    Set ``tenant_id`` before requesting anything that belongs to a tenant.
     """
 
-    def __init__(self, credentials: OAuth2PKCECredentials) -> None:
+    def __init__(self, credentials: Credentials) -> None:
         self.credentials = credentials
+        self.tenant_id: str | None = None
+
+    def _authorize(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        # This is passed as auth because requests replaces an Authorization header given any other
+        # way with whatever is in ~/.netrc. Exports can outlast a token, so always get a current one:
+        request.headers['Authorization'] = f'Bearer {self.credentials.access_token()}'
+        return request
 
     def get(
         self,
@@ -98,17 +105,13 @@ class XeroClient:
         :param headers: any headers in addition to those needed by every request.
         :raises XeroResponseError: if the response is anything other than a success.
         """
+        request_headers = {'Accept': 'application/json', 'User-Agent': USER_AGENT}
+        if self.tenant_id is not None:
+            request_headers['Xero-Tenant-Id'] = self.tenant_id
+        request_headers.update(headers or {})
         while True:
             response = requests.get(
-                f'{API_URL}/{path}',
-                params=params,
-                headers={
-                    'Accept': 'application/json',
-                    'User-Agent': USER_AGENT,
-                    'Xero-Tenant-Id': self.credentials.tenant_id,
-                    **(headers or {}),
-                },
-                auth=self.credentials.oauth,
+                f'{API_URL}/{path}', params=params, headers=request_headers, auth=self._authorize
             )
             if response.status_code == 429:
                 seconds = int(response.headers['retry-after'])
@@ -118,6 +121,13 @@ class XeroClient:
                 return response
             else:
                 raise XeroResponseError(response)
+
+    def tenants(self) -> list[dict[str, Any]]:
+        """
+        Get the tenants that access has been granted to.
+        """
+        tenants: list[dict[str, Any]] = self.get('connections').json()
+        return tenants
 
     def accounting(self, name: str) -> 'AccountingEndpoint':
         return AccountingEndpoint(self, name)

@@ -3,7 +3,7 @@
 import logging
 from importlib.metadata import version
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 from unittest.mock import Mock
 
 import pytest
@@ -13,15 +13,18 @@ from xerotrust import main
 from xerotrust.authentication import credentials_from_file
 from xerotrust.transform import show
 
-from .helpers import run_cli
+from .helpers import SAMPLE_CREDENTIALS, add_tenants_response, run_cli
 
 
 class TestLogLevel:
     @pytest.fixture(autouse=True)
-    def mocks(self) -> Iterator[Mock]:
+    def mocks(self, pook: Any) -> Iterator[Mock]:
+        add_tenants_response(pook)
         mocks_ = Mock()
         mocks_.basicConfig = Mock(spec=logging.basicConfig)
-        mocks_.credentials_from_file = Mock(spec=credentials_from_file)
+        mocks_.credentials_from_file = Mock(
+            spec=credentials_from_file, return_value=SAMPLE_CREDENTIALS
+        )
         mocks_.show = Mock(spec=show)
         with Replacer() as replace:
             replace.in_module(logging.basicConfig, mocks_.basicConfig)

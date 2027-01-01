@@ -91,11 +91,15 @@ The file contains:
 Token Refresh
 -------------
 
-Expired tokens are automatically refreshed when you run commands. When a refresh occurs:
+Expired tokens are automatically refreshed when you run commands, including part way through long
+exports. When a refresh occurs:
 
 1. The new token is obtained from Xero
 2. The authentication file is updated with the new token
 3. The command proceeds with the refreshed credentials
+
+A refreshed token only has the permissions granted when you logged in, so run ``xerotrust login``
+again if a new version of ``xerotrust`` needs more.
 
 If token refresh fails, you'll need to authenticate again with ``xerotrust login``.
 

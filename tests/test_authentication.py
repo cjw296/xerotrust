@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 import time
 import webbrowser
 from asyncio import Event
@@ -8,38 +9,37 @@ from pathlib import Path
 from socket import socket
 from typing import Iterator, Any
 from unittest.mock import MagicMock, Mock, call
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from oauthlib.common import generate_token
-from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
-from requests_oauthlib import oauth2_session
 from testfixtures import (
     Replace,
+    mock_time,
     replace_in_module,
     compare,
-    Comparison,
     StringComparison,
     Replacer,
     ShouldRaise,
 )
-from xero.auth import OAuth2PKCECredentials
-from xero.constants import XERO_OAUTH2_AUTHORIZE_URL, XERO_OAUTH2_TOKEN_URL
 
 from xerotrust import authentication as authentication_module
 from xerotrust.authentication import (
     app,
-    credentials_context,
+    AUTHORIZE_URL,
+    TOKEN_URL,
+    Credentials,
+    Login,
+    login_context,
     shutdown_event,
     _authenticate,
     authenticate,
     credentials_from_file,
     SCOPES,
 )
-from xerotrust.exceptions import XeroAPIException
-
-XERO_TOKEN_URL = "https://identity.xero.com/connect/token"
+from xerotrust.client import XeroClient
+from xerotrust.exceptions import XeroAPIException, XeroResponseError
 
 
 @pytest.fixture()
@@ -49,20 +49,21 @@ def client() -> TestClient:
 
 
 @pytest.fixture()
-def mock_credentials() -> Iterator[MagicMock]:
-    """Provides a mock OAuth2PKCECredentials object and manages its context."""
-    credentials = MagicMock(spec=OAuth2PKCECredentials)
-    credentials.state = {"auth_state": "test_state_123"}
-    credentials.get_token.return_value = None
-    mock_context = ContextVar[MagicMock]("credentials")
-    mock_context.set(credentials)
+def mock_login() -> Iterator[MagicMock]:
+    """
+    Provides a mock Login object and manages its context.
+    """
+    login = MagicMock(spec=Login)
+    login.state = "test_state_123"
+    mock_context = ContextVar[MagicMock]("login")
+    mock_context.set(login)
     with Replace(
-        credentials_context,
+        login_context,
         mock_context,
         container=authentication_module,
-        name="credentials_context",
+        name="login_context",
     ):
-        yield credentials
+        yield login
 
 
 @pytest.fixture(autouse=True)
@@ -78,20 +79,20 @@ def mock_shutdown_event() -> Iterator[Event]:
 
 
 def test_callback_success(
-    client: TestClient, mock_credentials: MagicMock, mock_shutdown_event: Event
+    client: TestClient, mock_login: MagicMock, mock_shutdown_event: Event
 ) -> None:
     code = "valid_code"
 
-    response = client.get(f"/?code={code}&state={mock_credentials.state['auth_state']}")
+    response = client.get(f"/?code={code}&state={mock_login.state}")
 
     assert response.status_code == 200
     assert "Authentication Success" in response.text
-    mock_credentials.get_token.assert_called_once_with(code)
+    mock_login.get_token.assert_called_once_with(code)
     assert mock_shutdown_event.is_set(), "Shutdown event was not set after response"
 
 
 def test_callback_state_mismatch(
-    client: TestClient, mock_credentials: MagicMock, mock_shutdown_event: Event
+    client: TestClient, mock_login: MagicMock, mock_shutdown_event: Event
 ) -> None:
     test_code = "valid_code"
     invalid_state = "invalid_state_456"
@@ -103,12 +104,12 @@ def test_callback_state_mismatch(
         "Unexpected state: expected=&#39;test_state_123&#39;, actual=&#39;invalid_state_456&#39;"
     )
     assert message in response.text
-    mock_credentials.get_token.assert_not_called()
+    mock_login.get_token.assert_not_called()
     assert mock_shutdown_event.is_set()
 
 
 def test_callback_error_parameter(
-    client: TestClient, mock_credentials: MagicMock, mock_shutdown_event: Event
+    client: TestClient, mock_login: MagicMock, mock_shutdown_event: Event
 ) -> None:
     error_message = "access_denied"
 
@@ -116,7 +117,7 @@ def test_callback_error_parameter(
 
     assert response.status_code == 500
     assert "access_denied" in response.text
-    mock_credentials.get_token.assert_not_called()
+    mock_login.get_token.assert_not_called()
     assert mock_shutdown_event.is_set()
 
 
@@ -136,7 +137,7 @@ async def test_async_authenticate_success(
     secret = "EXAMPLE_CLIENT_SECRET"
     mock_open = Mock()
     (
-        pook.post(XERO_OAUTH2_TOKEN_URL)
+        pook.post(TOKEN_URL)
         .body(
             pook.regex(
                 f"grant_type=authorization_code&client_id={secret}"
@@ -150,7 +151,7 @@ async def test_async_authenticate_success(
     with (
         replace_in_module(webbrowser.open, mock_open),
         # Make sure we get a stable state token:
-        replace_in_module(generate_token, lambda: "mock_token", module=oauth2_session),
+        replace_in_module(secrets.token_urlsafe, lambda *args: "mock_token"),
     ):
         task = asyncio.create_task(_authenticate(secret, host="127.0.0.1", port=port))
         await asyncio.sleep(0.1)
@@ -158,24 +159,18 @@ async def test_async_authenticate_success(
             response = await client.get(f"http://127.0.0.1:{port}/?code=test_code&state=mock_token")
         result = await asyncio.wait_for(task, timeout=1)
 
-    mock_open.assert_called_once_with(StringComparison(XERO_OAUTH2_AUTHORIZE_URL + ".+"))
+    mock_open.assert_called_once_with(StringComparison(AUTHORIZE_URL + ".+"))
     compare(response.status_code, expected=200, suffix=response.text)
     compare(
         result,
-        expected=Comparison(
-            OAuth2PKCECredentials,
-            auth_state="mock_token",
-            scope=SCOPES,
-            client_secret="PLACEHOLDER",
+        expected=Credentials(
             client_id=secret,
-            port=port,
-            callback_uri=f"http://127.0.0.1:{port}/",
+            client_secret="PLACEHOLDER",
             token={"access_token": "mock_token"},
-            partial=True,
         ),
     )
 
-    assert XERO_OAUTH2_AUTHORIZE_URL in capsys.readouterr().out
+    assert AUTHORIZE_URL in capsys.readouterr().out
 
 
 @pytest.mark.asyncio
@@ -188,7 +183,7 @@ async def test_async_authenticate_failure(
     with (
         replace_in_module(webbrowser.open, mock_open),
         # Make sure we get a stable state token:
-        replace_in_module(generate_token, lambda: "mock_token", module=oauth2_session),
+        replace_in_module(secrets.token_urlsafe, lambda *args: "mock_token"),
     ):
         task = asyncio.create_task(_authenticate(secret, host="127.0.0.1", port=port))
         await asyncio.sleep(0.1)
@@ -200,8 +195,50 @@ async def test_async_authenticate_failure(
     compare(response.status_code, expected=500, suffix=response.text)
 
 
+def test_callback_without_code(client: TestClient, mock_login: MagicMock) -> None:
+    response = client.get(f"/?state={mock_login.state}")
+    compare(response.status_code, expected=500)
+    assert "No authorization code received" in response.text
+    mock_login.get_token.assert_not_called()
+
+
+def test_login_url() -> None:
+    # The verifier and challenge are the example in RFC 7636, appendix B:
+    login = Login(
+        "ID",
+        redirect_uri="http://localhost:12010/",
+        state="STATE",
+        verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    )
+    url = urlsplit(login.url())
+    compare(f"{url.scheme}://{url.netloc}{url.path}", expected=AUTHORIZE_URL)
+    compare(
+        dict(parse_qsl(url.query)),
+        expected={
+            "response_type": "code",
+            "client_id": "ID",
+            "redirect_uri": "http://localhost:12010/",
+            "scope": " ".join(SCOPES),
+            "state": "STATE",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+        },
+    )
+
+
+def test_login_token_request_rejected(pook: Any) -> None:
+    pook.post(TOKEN_URL).reply(400).body('{"error": "invalid_grant"}')
+    login = Login("ID", redirect_uri="http://localhost:12010/")
+    with ShouldRaise(XeroResponseError) as s:
+        login.get_token("code")
+    compare(
+        str(s.raised), expected=f'400 Bad Request from {TOKEN_URL}: {{"error": "invalid_grant"}}'
+    )
+    compare(login.token, expected=None)
+
+
 def test_authenticate() -> None:
-    credentials = OAuth2PKCECredentials(client_id="", client_secret="")
+    credentials = Credentials(client_id="", client_secret="", token={})
     mock = Mock()
     mock._authenticate.return_value = credentials
     mock.asyncio_run.side_effect = lambda x: x
@@ -252,13 +289,13 @@ class TestCredentialsFromFile:
         new_token_data = {
             'access_token': 'new_access_token',
             'refresh_token': 'new_refresh_token',
-            # if expires_in is in here, here oauthlib populates expires_at from it!
+            # if expires_in were in here, expires_at would be calculated from it when missing:
             'expires_at': 1234.5678,
             'scope': SCOPES,
         }
         # Mock the refresh token endpoint
         (
-            pook.post(XERO_OAUTH2_TOKEN_URL)
+            pook.post(TOKEN_URL)
             .body(pook.regex(f"grant_type=refresh_token.+"))
             .reply(200)
             .json(new_token_data)
@@ -290,11 +327,103 @@ class TestCredentialsFromFile:
         auth_path.write_text(original_file_content)
 
         # Mock the refresh token endpoint to return an invalid_grant error
-        (pook.post(XERO_OAUTH2_TOKEN_URL).reply(400).json({"error": "invalid_grant"}))
+        (pook.post(TOKEN_URL).reply(400).json({"error": "invalid_grant"}))
 
-        with ShouldRaise(InvalidGrantError) as s:
+        with ShouldRaise(XeroResponseError) as s:
             credentials_from_file(auth_path)
 
         compare(s.raised.__notes__, expected=['You will need to run `xerotrust login` now!'])
         # Ensure the file was not modified:
         compare(auth_path.read_text(), expected=original_file_content)
+
+
+NOW = 1_800_000_000  # 2027-01-15 08:00 UTC
+
+
+class TestTokenRefresh:
+    @pytest.fixture(autouse=True)
+    def now(self) -> Iterator[None]:
+        with replace_in_module(time.time, mock_time(2027, 1, 15, 8, delta=0)):
+            yield
+
+    @staticmethod
+    def make_credentials(tmp_path: Path, expires_in: int, **token: Any) -> Credentials:
+        credentials = Credentials(
+            'ID',
+            'SECRET',
+            {
+                'access_token': 'old',
+                'refresh_token': 'old_refresh',
+                'expires_at': NOW + expires_in,
+                **token,
+            },
+            tmp_path / 'auth.json',
+        )
+        credentials.save(tmp_path / 'auth.json')
+        return credentials
+
+    def test_still_valid(self, tmp_path: Path) -> None:
+        compare(self.make_credentials(tmp_path, expires_in=30).access_token(), expected='old')
+
+    @pytest.mark.parametrize(
+        'scope', ['offline_access files.read', ['offline_access', 'files.read']]
+    )
+    def test_during_requests(self, tmp_path: Path, pook: Any, scope: str | list[str]) -> None:
+        credentials = self.make_credentials(tmp_path, expires_in=29, scope=scope)
+        # The scopes granted are requested, rather than everything in SCOPES:
+        (
+            pook.post(TOKEN_URL)
+            .header('Authorization', 'Basic SUQ6U0VDUkVU')
+            .body(
+                'grant_type=refresh_token&refresh_token=old_refresh&scope=offline_access+files.read'
+            )
+            .reply(200)
+            .json({'access_token': 'new', 'expires_in': 1800})
+        )
+        for _ in range(2):
+            pook.get(
+                'https://api.xero.com/connections',
+                headers={'Authorization': 'Bearer new'},
+                reply=200,
+                response_json=[],
+            )
+
+        client = XeroClient(credentials)
+        client.tenants()
+        client.tenants()
+
+        expected = {
+            'access_token': 'new',
+            'expires_in': 1800,
+            'expires_at': NOW + 1800,
+            'refresh_token': 'old_refresh',
+            'scope': scope,
+        }
+        compare(credentials.token, expected=expected)
+        compare(
+            json.loads((tmp_path / 'auth.json').read_text()),
+            expected={'client_id': 'ID', 'client_secret': 'SECRET', 'token': expected},
+        )
+
+    def test_already_refreshed_by_another_process(self, tmp_path: Path) -> None:
+        credentials = self.make_credentials(tmp_path, expires_in=0)
+        self.make_credentials(tmp_path, expires_in=1800, access_token='theirs')
+        compare(credentials.access_token(), expected='theirs')
+
+    def test_no_file_or_scope(self, pook: Any) -> None:
+        (
+            pook.post(TOKEN_URL)
+            .body('grant_type=refresh_token&refresh_token=old_refresh')
+            .reply(200)
+            .json({'access_token': 'new', 'refresh_token': 'new_refresh'})
+        )
+        credentials = Credentials('ID', 'SECRET', {'refresh_token': 'old_refresh', 'expires_at': 0})
+        compare(credentials.access_token(), expected='new')
+        compare(credentials.token, expected={'access_token': 'new', 'refresh_token': 'new_refresh'})
+
+    def test_no_refresh_token(self) -> None:
+        credentials = Credentials('ID', 'SECRET', {'access_token': 'old', 'expires_at': 0})
+        with ShouldRaise(
+            XeroAPIException('Token cannot be refreshed, run `xerotrust login` again.')
+        ):
+            credentials.access_token()

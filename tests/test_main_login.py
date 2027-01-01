@@ -1,5 +1,6 @@
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Iterator, Any
 from unittest.mock import Mock
@@ -36,7 +37,7 @@ class TestLogin:
     @pytest.fixture(autouse=True)
     def mock_authenticate(self) -> Iterator[Mock]:
         mock = Mock(spec=authenticate)
-        mock.return_value = SAMPLE_CREDENTIALS
+        mock.return_value = replace(SAMPLE_CREDENTIALS)
         with replace_in_module(authenticate, mock, module=main):
             yield mock
 
@@ -129,7 +130,7 @@ class TestLogin:
     def test_login_preserves_expires_at(
         self, mock_authenticate: Mock, tmp_path: Path, pook: Any
     ) -> None:
-        expires_at = 1234.0
+        expires_at = time.time() + 1234
         auth_path = tmp_path / ".xerotrust.json"
         add_tenants_response(pook)
 

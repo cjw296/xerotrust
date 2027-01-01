@@ -42,6 +42,14 @@ class TestExplore:
         mock_credentials_from_file.assert_called_once_with(tmp_path)
         compare(result.output, expected='{"ContactID": "c1", "Name": "Contact 1"}\n')
 
+    def test_explore_no_tenants(self, tmp_path: Path, pook: Any) -> None:
+        pook.get(XERO_CONNECTIONS_URL, reply=200, response_json=[])
+        result = run_cli(tmp_path, "explore", "contacts", expected_return_code=1)
+        compare(
+            result.output,
+            expected="Error: No tenants available, try running `xerotrust login` again.\n",
+        )
+
     def test_explore_explicit_tenant_id(
         self, mock_credentials_from_file: Mock, tmp_path: Path, pook: Any
     ) -> None:

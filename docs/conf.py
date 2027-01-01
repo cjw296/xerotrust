@@ -27,8 +27,6 @@ html_theme = 'furo'
 
 nitpicky = True
 nitpick_ignore: list[tuple[str, str]] = [
-    ('py:class', 'OAuth2PKCECredentials'),
-    ('py:class', 'xero.auth.OAuth2PKCECredentials'),
     ('py:class', 'starlette.requests.Request'),
     ('py:class', 'starlette.responses.Response'),
 ]

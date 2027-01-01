@@ -3,31 +3,158 @@ import base64
 import hashlib
 import importlib.resources
 import json
+import secrets
+import time
 import webbrowser
 from contextvars import ContextVar
+from dataclasses import dataclass, field
+from importlib.metadata import version
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from typing import cast
+from urllib.parse import urlencode
 
+import requests
 from fastapi import FastAPI, Request, Response
 from fastapi.templating import Jinja2Templates
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
-from xero.auth import OAuth2PKCECredentials
-from xero.constants import XeroScopes
 
-from .exceptions import XeroAPIException
+from .exceptions import XeroAPIException, XeroResponseError
+
+AUTHORIZE_URL = 'https://login.xero.com/identity/connect/authorize'
+TOKEN_URL = 'https://identity.xero.com/connect/token'
+USER_AGENT = f'xerotrust/{version("xerotrust")}'
+
+# PKCE doesn't use a client secret, but it's in existing authentication files and sent on refresh:
+CLIENT_SECRET = 'PLACEHOLDER'
+
+# Refresh tokens this many seconds before they expire, to allow for slow requests and clocks:
+EXPIRY_MARGIN = 30
 
 SCOPES = [
-    XeroScopes.OFFLINE_ACCESS,
-    XeroScopes.ACCOUNTING_TRANSACTIONS_READ,
-    XeroScopes.ACCOUNTING_CONTACTS_READ,
-    XeroScopes.ACCOUNTING_JOURNALS_READ,
-    XeroScopes.ACCOUNTING_SETTINGS_READ,
-    XeroScopes.FILES_READ,
-    XeroScopes.ACCOUNTING_REPORTS_READ,
-    XeroScopes.ACCOUNTING_ATTACHMENTS_READ,
+    'offline_access',
+    'accounting.transactions.read',
+    'accounting.contacts.read',
+    'accounting.journals.read',
+    'accounting.settings.read',
+    'files.read',
+    'accounting.reports.read',
+    'accounting.attachments.read',
 ]
+
+
+def request_token(auth: tuple[str, str] | None = None, **data: str) -> dict[str, Any]:
+    response = requests.post(
+        TOKEN_URL,
+        data=data,
+        auth=auth,
+        headers={'Accept': 'application/json', 'User-Agent': USER_AGENT},
+    )
+    if response.status_code != 200:
+        raise XeroResponseError(response)
+    token: dict[str, Any] = response.json()
+    return token
+
+
+@dataclass
+class Credentials:
+    """
+    A token for Xero's APIs, along with what's needed to refresh it.
+
+    :param path: the file to keep up to date when the token is refreshed.
+    """
+
+    client_id: str
+    client_secret: str
+    token: dict[str, Any]
+    path: Path | None = None
+
+    def expired(self) -> bool:
+        expires_at: float | None = self.token.get('expires_at')
+        return expires_at is not None and expires_at - time.time() < EXPIRY_MARGIN
+
+    def access_token(self) -> str:
+        """
+        Get an access token that can be used now, refreshing it if necessary.
+        """
+        if self.expired() and self.path is not None:
+            # Refresh tokens can only be used once, so use any that another process has obtained:
+            self.token = json.loads(self.path.read_text())['token']
+        if self.expired():
+            self.refresh()
+        return cast(str, self.token['access_token'])
+
+    def refresh(self) -> None:
+        if 'refresh_token' not in self.token:
+            raise XeroAPIException('Token cannot be refreshed, run `xerotrust login` again.')
+        data = {'grant_type': 'refresh_token', 'refresh_token': self.token['refresh_token']}
+        # Only what was granted at login can be asked for, which may not be the current SCOPES:
+        scope = self.token.get('scope')
+        if scope:
+            data['scope'] = scope if isinstance(scope, str) else ' '.join(scope)
+        try:
+            token = request_token(auth=(self.client_id, self.client_secret), **data)
+        except Exception as e:
+            e.add_note("You will need to run `xerotrust login` now!")
+            raise
+        if 'expires_in' in token:
+            token.setdefault('expires_at', time.time() + token['expires_in'])
+        for key in 'refresh_token', 'scope':
+            if key in self.token:
+                token.setdefault(key, self.token[key])
+        self.token = token
+        if self.path is not None:
+            self.save(self.path)
+
+    def save(self, path: Path) -> None:
+        path.write_text(
+            json.dumps(
+                {
+                    'client_id': self.client_id,
+                    'client_secret': self.client_secret,
+                    'token': self.token,
+                }
+            )
+        )
+
+
+@dataclass
+class Login:
+    """
+    A single attempt at logging in using OAuth 2.0 with PKCE.
+    """
+
+    client_id: str
+    redirect_uri: str
+    state: str = field(default_factory=lambda: secrets.token_urlsafe())
+    # Xero requires between 43 and 128 characters:
+    verifier: str = field(default_factory=lambda: secrets.token_urlsafe(64))
+    token: dict[str, Any] | None = None
+
+    def url(self) -> str:
+        digest = hashlib.sha256(self.verifier.encode('ascii')).digest()
+        params = {
+            'response_type': 'code',
+            'client_id': self.client_id,
+            'redirect_uri': self.redirect_uri,
+            'scope': ' '.join(SCOPES),
+            'state': self.state,
+            'code_challenge': base64.urlsafe_b64encode(digest).decode('ascii').rstrip('='),
+            'code_challenge_method': 'S256',
+        }
+        return f'{AUTHORIZE_URL}?{urlencode(params)}'
+
+    def get_token(self, code: str) -> None:
+        self.token = request_token(
+            grant_type='authorization_code',
+            client_id=self.client_id,
+            redirect_uri=self.redirect_uri,
+            code=code,
+            code_verifier=self.verifier,
+        )
+
+
 app = FastAPI()
 
 # Set up templates and static:
@@ -38,8 +165,8 @@ templates = Jinja2Templates(directory=templates_dir)
 # A global event to signal when to shut down
 shutdown_event = asyncio.Event()
 
-# A context var for the current credentials
-credentials_context = ContextVar[OAuth2PKCECredentials]("credentials")
+# A context var for the current login
+login_context = ContextVar[Login]("login")
 
 
 @app.middleware("http")
@@ -72,30 +199,21 @@ async def callback(
     if error:
         raise XeroAPIException(error)
 
-    credentials = credentials_context.get()
+    login = login_context.get()
 
-    expected_state = credentials.state["auth_state"]
-    if state != expected_state:
-        raise XeroAPIException(f"Unexpected state: expected={expected_state!r}, actual={state!r}")
-    credentials.get_token(code)
+    if state != login.state:
+        raise XeroAPIException(f"Unexpected state: expected={login.state!r}, actual={state!r}")
+    if code is None:
+        raise XeroAPIException("No authorization code received")
+    login.get_token(code)
 
     return templates.TemplateResponse(request=request, name="success.html")
 
 
-async def _authenticate(client_id: str, host: str, port: int) -> OAuth2PKCECredentials:
-    credentials = OAuth2PKCECredentials(
-        client_id,
-        client_secret="PLACEHOLDER",
-        port=port,
-        callback_uri=f"http://{host}:{port}/",
-        scope=SCOPES,
-    )
-    credentials_context.set(credentials)
-    challenge = str(
-        base64.urlsafe_b64encode(hashlib.sha256(credentials.verifier).digest())[:-1],
-        "ascii",
-    )
-    url = f"{credentials.generate_url()}&code_challenge={challenge}&code_challenge_method=S256"
+async def _authenticate(client_id: str, host: str, port: int) -> Credentials:
+    login = Login(client_id, redirect_uri=f"http://{host}:{port}/")
+    login_context.set(login)
+    url = login.url()
     print("If your web browser doesn't open, please visit: \n", url)
     webbrowser.open(url)
 
@@ -105,27 +223,18 @@ async def _authenticate(client_id: str, host: str, port: int) -> OAuth2PKCECrede
     # but FastAPI instances are valid ASGI applications.
     await serve(app, config, shutdown_trigger=shutdown_event.wait)  # type: ignore[arg-type]
 
-    if not credentials.token:
+    if not login.token:
         raise XeroAPIException("Authentication failed, see browser window")
-    return credentials
+    return Credentials(client_id, CLIENT_SECRET, login.token)
 
 
-def authenticate(
-    client_id: str, host: str = "localhost", port: int = 12010
-) -> OAuth2PKCECredentials:
+def authenticate(client_id: str, host: str = "localhost", port: int = 12010) -> Credentials:
     return asyncio.run(_authenticate(client_id, host, port))
 
 
-def credentials_from_file(path: Path) -> OAuth2PKCECredentials:
+def credentials_from_file(path: Path) -> Credentials:
     data = json.loads(path.read_text())
-    credentials = OAuth2PKCECredentials(**data, scope=SCOPES)
-    credentials._init_oauth(data['token'])
+    credentials = Credentials(data['client_id'], data['client_secret'], data['token'], path)
     if credentials.expired():
-        try:
-            credentials.refresh()
-        except Exception as e:
-            e.add_note("You will need to run `xerotrust login` now!")
-            raise
-        data['token'] = credentials.token
-        path.write_text(json.dumps(data))
+        credentials.refresh()
     return credentials
