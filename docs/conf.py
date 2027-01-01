@@ -31,9 +31,4 @@ nitpick_ignore: list[tuple[str, str]] = [
     ('py:class', 'xero.auth.OAuth2PKCECredentials'),
     ('py:class', 'starlette.requests.Request'),
     ('py:class', 'starlette.responses.Response'),
-    ('py:class', 'T'),
-    ('py:class', 'P'),
-    ('py:class', 'P.args'),
-    ('py:class', 'P.kwargs'),
-    ('py:obj', 'typing.P'),
 ]

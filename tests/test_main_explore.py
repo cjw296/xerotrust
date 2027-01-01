@@ -252,7 +252,7 @@ class TestExplore:
                     {
                         "ContactID": "c1",
                         "Name": "Contact 1",
-                        # Represents 2023-03-15T13:20:00+00:00, pyxero turns this into a datetime:
+                        # Represents 2023-03-15T13:20:00+00:00, which is parsed into a datetime:
                         "CreatedDateUTC": "/Date(1678886400000+0000)/",
                     }
                 ],

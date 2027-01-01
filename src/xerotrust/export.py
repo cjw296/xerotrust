@@ -7,11 +7,9 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from os import getpid, remove, truncate
 from pathlib import Path
-from time import sleep
 from typing import Callable, Any, IO, Self, TypeAlias, Iterable, ClassVar, cast
 
-from xero.exceptions import XeroRateLimitExceeded
-
+from xerotrust.client import AccountingEndpoint
 from xerotrust.exceptions import InterruptedExportError
 from xerotrust.transform import DateTimeEncoder
 
@@ -183,18 +181,6 @@ def recover(root: Path, exports: Mapping[str, 'Export']) -> None:
 Namer: TypeAlias = Callable[[dict[str, Any]], str]
 
 
-def retry_on_rate_limit[T, **P](
-    manager_method: Callable[P, T], *args: P.args, **kwargs: P.kwargs
-) -> T:
-    while True:
-        try:
-            return manager_method(*args, **kwargs)
-        except XeroRateLimitExceeded as e:
-            seconds = int(e.response.headers['retry-after'])
-            logging.warning(f'Rate limit exceeded, waiting {seconds} seconds')
-            sleep(seconds)
-
-
 @dataclass
 class Export:
     latest_fields: ClassVar[tuple[str, ...]] = 'CreatedDateUTC', 'UpdatedDateUTC'
@@ -210,16 +196,16 @@ class Export:
         return self.file_name
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
-        items: Iterable[dict[str, Any]] = retry_on_rate_limit(manager.all)
-        return items
+        rows: Iterable[dict[str, Any]] = endpoint.all()
+        return rows
 
     def items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
         self.latest = dict(latest) if latest else {}
-        for item in self._raw_items(manager, latest):
+        for item in self._raw_items(endpoint, latest):
             for field in self.latest_fields:
                 value = item.get(field)
                 if value is not None:
@@ -235,10 +221,10 @@ class PagedExport(Export):
     page_size: int = 1000
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
         page = 1
-        while entries := retry_on_rate_limit(manager.filter, page=page, pageSize=self.page_size):
+        while entries := endpoint.all(page=page, pageSize=self.page_size):
             yield from entries
             page += 1
 
@@ -262,10 +248,10 @@ class JournalsExport(Export):
         return item['JournalDate'].strftime(pattern)  # type: ignore[no-any-return]
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
-        offset = 0 if latest is None else latest.get('JournalNumber', 0)
-        while entries := retry_on_rate_limit(manager.filter, offset=offset):
+        offset = 0 if latest is None else cast(int, latest.get('JournalNumber', 0))
+        while entries := endpoint.all(offset=offset):
             yield from entries
             offset = entries[-1]['JournalNumber']
 
@@ -283,26 +269,26 @@ class BankTransactionsExport(Export):
         return item['Date'].strftime(pattern)  # type: ignore[no-any-return]
 
     def _raw_items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
         page = 1
         while True:
             kwargs: dict[str, Any] = {'page': page, 'pageSize': self.page_size}
             if latest is not None:
                 kwargs['since'] = cast(datetime, latest['UpdatedDateUTC'])
-            entries = retry_on_rate_limit(manager.filter, **kwargs)
+            entries = endpoint.all(**kwargs)
             if not entries:
                 break
             yield from entries
             page += 1
 
     def items(
-        self, manager: Any, latest: dict[str, int | datetime] | None
+        self, endpoint: AccountingEndpoint, latest: dict[str, int | datetime] | None
     ) -> Iterable[dict[str, Any]]:
         # A copy, so every page is requested with the same If-Modified-Since:
         self.latest = dict(latest) if latest is not None else None
         original_latest = cast(datetime, latest['UpdatedDateUTC']) if latest is not None else None
-        for item in self._raw_items(manager, latest):
+        for item in self._raw_items(endpoint, latest):
             if original_latest is not None and item['UpdatedDateUTC'] <= original_latest:
                 continue
 
