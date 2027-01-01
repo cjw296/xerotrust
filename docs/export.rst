@@ -178,3 +178,27 @@ Export of the following types of content has been implemented:
 If something you need is missing, it should be easy enough to add, please file
 a `feature request <https://github.com/cjw296/xerotrust/issues>`_.
 
+Rate limits
+-----------
+
+Xero limits how many requests can be made each minute and each day. When a limit is reached, Xero
+says how long to wait, and ``export`` waits that long before carrying on. This can be hours if it
+is the daily limit that has been reached.
+
+To stop instead of waiting for a long time, such as when running from a scheduler, give the longest
+wait to allow in seconds:
+
+.. code-block:: bash
+
+  xerotrust export --update --rate-limit-max-wait 120
+
+With this, if Xero says to wait for 60 seconds, the export waits and then carries on. If Xero says
+to wait for 300 seconds, it stops straight away with an exit status of 75 and a message saying how
+long to leave it before trying again. The maximum applies to each wait, not to their total.
+
+Run the same command again to carry on: see "Interrupted exports" above for what happens to
+data that was partly written.
+
+See `Xero's documentation`__ for the current limits.
+
+__ https://developer.xero.com/documentation/best-practices/api-call-efficiencies/rate-limits/
