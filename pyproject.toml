@@ -17,6 +17,7 @@ dependencies = [
     "python-dateutil>=2.9.0.post0",
     "requests>=2.32",
     "rich>=13.7",
+    "tenacity>=9.2.1",
 ]
 
 [project.urls]

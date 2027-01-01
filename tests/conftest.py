@@ -3,6 +3,7 @@ from contextlib import chdir
 from datetime import datetime
 from os import getpid
 from pathlib import Path
+from time import sleep
 from typing import Any, Callable, Iterator
 from unittest.mock import Mock
 
@@ -17,7 +18,7 @@ from testfixtures import (
     replace_in_module,
 )
 
-from xerotrust import export, main
+from xerotrust import client, export, http, main
 from xerotrust.authentication import credentials_from_file
 
 from .helpers import (
@@ -47,6 +48,16 @@ def mock_credentials_from_file() -> Iterator[Mock]:
     mock = Mock(spec=credentials_from_file)
     mock.return_value = SAMPLE_CREDENTIALS
     with replace_in_module(credentials_from_file, mock, module=main):
+        yield mock
+
+
+@pytest.fixture()
+def sleeper() -> Iterator[Mock]:
+    mock = Mock(spec=sleep)
+    with (
+        replace_in_module(sleep, mock, module=client),
+        replace_in_module(sleep, mock, module=http),
+    ):
         yield mock
 
 

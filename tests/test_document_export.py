@@ -116,6 +116,7 @@ def test_document_page_rate_limit(
     )
 
 
+@pytest.mark.usefixtures('sleeper')
 def test_document_page_failure_preserves_checkpoint(
     tmp_path: Path, pook: Any, document: tuple[str, str, str]
 ) -> None:
@@ -141,6 +142,7 @@ def test_document_page_failure_preserves_checkpoint(
     pook.get(
         f'{XERO_API_URL}/{endpoint}',
         params={'page': '2', 'pageSize': '1000'},
+        times=5,
         reply=500,
         response_json={'Status': 'ERROR'},
     )
