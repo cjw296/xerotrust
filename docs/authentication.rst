@@ -118,6 +118,8 @@ exports. When a refresh occurs:
 2. The authentication file is updated with the new token
 3. The command proceeds with the refreshed credentials
 
+If Xero can't be reached or returns a 5xx error, the refresh is tried again up to four times.
+
 A refreshed token only has the permissions granted when you logged in, so run ``xerotrust login``
 again if a new version of ``xerotrust`` needs more.
 

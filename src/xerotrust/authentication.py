@@ -20,7 +20,7 @@ from hypercorn.asyncio import serve
 from hypercorn.config import Config
 
 from .exceptions import XeroAPIException, XeroResponseError
-from .http import request
+from .http import request, retries
 
 AUTHORIZE_URL = 'https://login.xero.com/identity/connect/authorize'
 TOKEN_URL = 'https://identity.xero.com/connect/token'
@@ -106,7 +106,11 @@ class Credentials:
         if scope:
             data['scope'] = scope if isinstance(scope, str) else ' '.join(scope)
         try:
-            token = request_token(auth=(self.client_id, self.client_secret), **data)
+            # Xero lets a refresh token be used again for 30 minutes, in case the response was lost:
+            # https://developer.xero.com/documentation/guides/oauth2/token-types/
+            for attempt in retries(TOKEN_URL):
+                with attempt:
+                    token = request_token(auth=(self.client_id, self.client_secret), **data)
         except Exception as e:
             e.add_note("You will need to run `xerotrust login` now!")
             raise
