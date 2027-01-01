@@ -2,12 +2,12 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
-from testfixtures import ShouldRaise, compare
+from testfixtures import Replacer, ShouldRaise, TempDir, compare
 
 from xerotrust.client import XeroClient, parse_date
 from xerotrust.exceptions import XeroResponseError
 
-from .helpers import SAMPLE_CREDENTIALS, XERO_CONTACTS_URL
+from .helpers import SAMPLE_CREDENTIALS, XERO_CONNECTIONS_URL, XERO_CONTACTS_URL
 
 
 @pytest.mark.parametrize(
@@ -43,3 +43,15 @@ class TestXeroClient:
         with ShouldRaise(XeroResponseError) as s:
             XeroClient(SAMPLE_CREDENTIALS).accounting('Contacts').all()
         compare(str(s.raised), expected=f'200 OK from {XERO_CONTACTS_URL}: {body}')
+
+    def test_netrc_not_used(self, pook: Any, temp_dir: TempDir) -> None:
+        netrc = temp_dir.write('netrc', 'default login someone password secret')
+        pook.get(
+            XERO_CONNECTIONS_URL,
+            headers={'Authorization': 'Bearer test_token'},
+            reply=200,
+            response_json=[],
+        )
+        with Replacer() as replace:
+            replace.in_environ('NETRC', str(netrc))
+            compare(XeroClient(SAMPLE_CREDENTIALS).tenants(), expected=[])

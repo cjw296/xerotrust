@@ -67,19 +67,11 @@ def login(auth_path: Path, client_id: str) -> None:
 
     # Display tenants
     print('\nAvailable tenants:')
-    for tenant in credentials.get_tenants():
+    for tenant in XeroClient(credentials).tenants():
         print(f'- {tenant["tenantId"]}: {tenant["tenantName"]}')
 
     # Save authentication data
-    auth_path.write_text(
-        json.dumps(
-            {
-                'client_id': credentials.client_id,
-                'client_secret': credentials.client_secret,
-                'token': credentials.token,
-            }
-        )
-    )
+    credentials.save(auth_path)
 
 
 def transform_options(func: Any) -> Any:
@@ -116,7 +108,7 @@ OPTION_TRANSFORMS = {'page_size': 'pageSize'}
 def tenants(auth_path: Path, transform: tuple[str], field: tuple[str], newline: bool) -> None:
     """Show the accessible tenants."""
     credentials = credentials_from_file(auth_path)
-    show(credentials.get_tenants(), transform, field, newline)
+    show(XeroClient(credentials).tenants(), transform, field, newline)
 
 
 @cli.command()
@@ -155,11 +147,13 @@ def explore(
 ) -> None:
     """Explore a specific Xero API endpoint."""
     credentials = credentials_from_file(auth_path)
-    if tenant is None:
-        credentials.set_default_tenant()
-    else:
-        credentials.tenant_id = tenant
     client = XeroClient(credentials)
+    if tenant is None:
+        available_tenants = client.tenants()
+        if not available_tenants:
+            raise click.ClickException('No tenants available, try running `xerotrust login` again.')
+        tenant = available_tenants[0]['tenantId']
+    client.tenant_id = tenant
 
     accounting_endpoint = client.accounting(endpoint)
     items: Iterable[dict[str, Any]]
@@ -224,7 +218,7 @@ def export(
     credentials = credentials_from_file(auth_path)
     client = XeroClient(credentials)
 
-    all_tenant_data = {t["tenantId"]: t for t in credentials.get_tenants()}
+    all_tenant_data = {t["tenantId"]: t for t in client.tenants()}
     if not tenant_ids:
         tenant_ids = all_tenant_data.keys()
 
@@ -241,7 +235,7 @@ def export(
             except InterruptedExportError as e:
                 raise click.ClickException(str(e))
             files.write(tenant_data, tenant_path / "tenant.json")
-            credentials.tenant_id = tenant_id
+            client.tenant_id = tenant_id
 
             latest_path = tenant_path / "latest.json"
             latest = LatestData.load(latest_path)

@@ -9,9 +9,8 @@ from pytest_insta import SnapshotFixture
 from click import ClickException
 from testfixtures import TempDir, compare
 from testfixtures.formats import JSON, Format
-from xero.auth import OAuth2PKCECredentials
 
-from xerotrust.authentication import SCOPES
+from xerotrust.authentication import Credentials
 from xerotrust.main import cli
 
 
@@ -69,10 +68,9 @@ XERO_CONTACTS_URL = f"{XERO_API_URL}/Contacts"
 XERO_JOURNALS_URL = f"{XERO_API_URL}/Journals"
 
 
-SAMPLE_CREDENTIALS = OAuth2PKCECredentials(
+SAMPLE_CREDENTIALS = Credentials(
     client_id="CLIENT_ID",
     client_secret="FOO",
-    scope=SCOPES,
     token={"access_token": "test_token"},
 )
 
