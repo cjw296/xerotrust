@@ -205,6 +205,12 @@ def explore(
     default=False,
     help='Update the existing export where possible, rather than re-exporting and overwriting',
 )
+@click.option(
+    '--rate-limit-max-wait',
+    type=click.IntRange(min=0),
+    metavar='SECONDS',
+    help='Stop if Xero says to wait for longer than this, otherwise there is no maximum',
+)
 @click.pass_obj
 def export(
     auth_path: Path,
@@ -213,10 +219,11 @@ def export(
     path: Path,
     split: Split,
     update: bool,
+    rate_limit_max_wait: int | None,
 ) -> None:
     """Export data from Xero API endpoints."""
     credentials = credentials_from_file(auth_path)
-    client = XeroClient(credentials)
+    client = XeroClient(credentials, max_wait=rate_limit_max_wait)
 
     all_tenant_data = {t["tenantId"]: t for t in client.tenants()}
     if not tenant_ids:

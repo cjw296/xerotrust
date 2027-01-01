@@ -113,10 +113,35 @@ def in_xero_format(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def minute_limit(retry_after: int) -> dict[str, str]:
+    """
+    The headers Xero documents for a 429 response when the minute limit is reached.
+    """
+    return {
+        'Retry-After': str(retry_after),
+        'X-AppMinLimit-Remaining': '9929',
+        'X-MinLimit-Remaining': '0',
+        'X-DayLimit-Remaining': '4531',
+        'X-Rate-Limit-Problem': 'minute',
+    }
+
+
+def daily_limit(retry_after: int) -> dict[str, str]:
+    """
+    The headers Xero documents for a 429 response when the daily limit is reached.
+    """
+    return {
+        'Retry-After': str(retry_after),
+        'X-DayLimit-Remaining': '0',
+        'X-Rate-Limit-Problem': 'day',
+    }
+
+
 @dataclass
 class Get:
     """
-    A request to Xero's API, along with the rows it returns or the exception it raises.
+    A request to Xero's API, along with the rows it returns, the headers of the rate limit
+    response it gets, or the exception it raises.
     Rows are given as they are exported.
     """
 
@@ -125,6 +150,7 @@ class Get:
     headers: dict[str, str] | None = None
     returns: Sequence[dict[str, Any]] = ()
     raises: BaseException | None = None
+    rate_limit: dict[str, str] | None = None
 
     def mock(self, pook: Any) -> None:
         matching: dict[str, Any] = {}
@@ -132,6 +158,14 @@ class Get:
             matching['params'] = self.params
         if self.headers:
             matching['headers'] = self.headers
+        if self.rate_limit is not None:
+            pook.get(
+                f'{XERO_API_URL}/{self.endpoint}',
+                **matching,
+                reply=429,
+                response_headers=self.rate_limit,
+            )
+            return
         mock = pook.get(
             f'{XERO_API_URL}/{self.endpoint}',
             **matching,

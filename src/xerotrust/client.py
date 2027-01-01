@@ -7,7 +7,7 @@ from typing import Any
 import requests
 
 from .authentication import USER_AGENT, Credentials
-from .exceptions import XeroResponseError
+from .exceptions import RateLimitDeferred, XeroResponseError
 
 API_URL = 'https://api.xero.com'
 ACCOUNTING_PATH = 'api.xro/2.0'
@@ -79,10 +79,15 @@ class XeroClient:
     Makes authenticated, read-only requests to any of Xero's APIs.
 
     Set ``tenant_id`` before requesting anything that belongs to a tenant.
+
+    :param credentials: used to authorize every request.
+    :param max_wait: the longest time, in seconds, to wait each time Xero says to slow down,
+        or ``None`` to wait for as long as Xero says.
     """
 
-    def __init__(self, credentials: Credentials) -> None:
+    def __init__(self, credentials: Credentials, max_wait: int | None = None) -> None:
         self.credentials = credentials
+        self.max_wait = max_wait
         self.tenant_id: str | None = None
 
     def _authorize(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
@@ -98,11 +103,12 @@ class XeroClient:
         headers: dict[str, str] | None = None,
     ) -> requests.Response:
         """
-        Make a request, waiting and trying again for as long as Xero says to slow down.
+        Make a request, waiting and trying again each time Xero says to slow down.
 
         :param path: the path below ``https://api.xero.com``, including the API and its version.
         :param params: any query string parameters.
         :param headers: any headers in addition to those needed by every request.
+        :raises RateLimitDeferred: if Xero says to wait for longer than ``max_wait``.
         :raises XeroResponseError: if the response is anything other than a success.
         """
         request_headers = {'Accept': 'application/json', 'User-Agent': USER_AGENT}
@@ -115,6 +121,8 @@ class XeroClient:
             )
             if response.status_code == 429:
                 seconds = int(response.headers['retry-after'])
+                if self.max_wait is not None and seconds > self.max_wait:
+                    raise RateLimitDeferred(seconds)
                 logging.warning(f'Rate limit exceeded, waiting {seconds} seconds')
                 sleep(seconds)
             elif response.status_code == 200:
