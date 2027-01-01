@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import pytest
+import requests
 from fastapi.testclient import TestClient
 from testfixtures import (
     Replace,
@@ -22,7 +23,9 @@ from testfixtures import (
     StringComparison,
     Replacer,
     ShouldRaise,
+    TempDir,
 )
+from urllib3.exceptions import ProtocolError
 
 from xerotrust import authentication as authentication_module
 from xerotrust.authentication import (
@@ -335,6 +338,30 @@ class TestCredentialsFromFile:
         compare(s.raised.__notes__, expected=['You will need to run `xerotrust login` now!'])
         # Ensure the file was not modified:
         compare(auth_path.read_text(), expected=original_file_content)
+
+    @pytest.mark.usefixtures('sleeper')
+    @pytest.mark.parametrize(
+        'response, expected',
+        [
+            pytest.param(
+                {'error': ProtocolError('Dropped')}, requests.ConnectionError, id='network'
+            ),
+            pytest.param({'reply': 503}, XeroResponseError, id='server error'),
+            pytest.param(
+                {'reply': 400, 'response_json': {'error': 'invalid_client'}},
+                XeroResponseError,
+                id='client rejected',
+            ),
+        ],
+    )
+    def test_login_not_suggested_when_it_would_not_help(
+        self, pook: Any, temp_dir: TempDir, response: dict[str, Any], expected: type[Exception]
+    ) -> None:
+        pook.post(TOKEN_URL, times=5, **response)
+        path = temp_dir.dump('auth.json', self.make_auth_data(expires_at=time.time() - 1))
+        with ShouldRaise(expected, match='') as s:
+            credentials_from_file(Path(path))
+        compare(getattr(s.raised, '__notes__', []), expected=[])
 
 
 NOW = 1_800_000_000  # 2027-01-15 08:00 UTC

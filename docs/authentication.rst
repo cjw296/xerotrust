@@ -123,7 +123,8 @@ If Xero can't be reached or returns a 5xx error, the refresh is tried again up t
 A refreshed token only has the permissions granted when you logged in, so run ``xerotrust login``
 again if a new version of ``xerotrust`` needs more.
 
-If token refresh fails, you'll need to authenticate again with ``xerotrust login``.
+If Xero rejects the refresh token, you'll need to authenticate again with ``xerotrust login``. For
+any other failure, run the same command again once the problem has passed.
 
 Multiple Tenants
 ----------------
@@ -180,7 +181,8 @@ Common authentication errors and their solutions:
    This could indicate a CSRF attempt or a problem with the OAuth flow. Try authenticating again.
 
 3. **Token Refresh Failed**:
-   The refresh token may be expired or revoked. Run ``xerotrust login`` again.
+   If the error includes ``invalid_grant``, the refresh token has expired or been revoked. Run
+   ``xerotrust login`` again. Otherwise, try again later.
 
 4. **Permission Denied**:
    Verify that you granted all the requested permissions during authorization.
