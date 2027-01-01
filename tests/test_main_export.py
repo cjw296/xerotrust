@@ -9,9 +9,9 @@ from unittest.mock import Mock
 import pytest
 from pytest_insta import SnapshotFixture
 from testfixtures import replace_in_module, ShouldRaise, compare
-from xero.exceptions import XeroInternalError
 
-from xerotrust import export
+from xerotrust import client
+from xerotrust.exceptions import XeroResponseError
 
 from .helpers import (
     FileChecker,
@@ -818,7 +818,7 @@ class TestExport:
         # Mock the sleep function to avoid actually waiting
         mock_sleep = Mock()
 
-        with replace_in_module(time.sleep, mock_sleep, module=export):
+        with replace_in_module(time.sleep, mock_sleep, module=client):
             # Run the export command for journals only
             run_cli(tmp_path, 'export', 'journals', '--path', str(tmp_path))
 
@@ -869,7 +869,7 @@ class TestExport:
         # Mock the sleep function to avoid actually waiting
         mock_sleep = Mock()
 
-        with replace_in_module(time.sleep, mock_sleep, module=export):
+        with replace_in_module(time.sleep, mock_sleep, module=client):
             # Run the export command for accounts only
             run_cli(tmp_path, 'export', 'accounts', '--path', str(tmp_path))
 
@@ -1855,7 +1855,7 @@ class TestExport:
         # Mock the sleep function to avoid actually waiting
         mock_sleep = Mock()
 
-        with replace_in_module(time.sleep, mock_sleep, module=export):
+        with replace_in_module(time.sleep, mock_sleep, module=client):
             run_cli(tmp_path, 'export', '--path', str(tmp_path), '--update', 'banktransactions')
 
         # Verify sleep was called with retry-after value
@@ -2629,7 +2629,7 @@ class TestExport:
             },
         )
 
-        with ShouldRaise(XeroInternalError) as s:
+        with ShouldRaise(XeroResponseError) as s:
             run_cli(
                 tmp_path,
                 'export',

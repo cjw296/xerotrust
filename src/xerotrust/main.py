@@ -3,7 +3,7 @@ import json
 import logging
 import time
 from collections import deque, defaultdict
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -12,11 +12,11 @@ import enlighten
 from rich import box
 from rich.console import Console
 from rich.table import Table
-from xero import Xero
 
 from xerotrust.jsonl import jsonl_stream
 from .authentication import authenticate, credentials_from_file
 from .check import CHECKERS
+from .client import ACCOUNTING_ENDPOINTS, XeroClient
 from .exceptions import InterruptedExportError
 from .export import EXPORTS, FileManager, LatestData, Split, mark, recover, unmark
 from .reconcile import RECONCILERS, AccountTotals
@@ -122,7 +122,7 @@ def tenants(auth_path: Path, transform: tuple[str], field: tuple[str], newline: 
 @cli.command()
 @click.argument(
     'endpoint',
-    type=click.Choice(Xero.OBJECT_LIST, case_sensitive=False),
+    type=click.Choice(ACCOUNTING_ENDPOINTS, case_sensitive=False),
 )
 @click.option(
     '--tenant',
@@ -150,6 +150,7 @@ def explore(
     field: tuple[str],
     newline: bool,
     id_: str | None,
+    since: datetime | None,
     **filters: int | None,
 ) -> None:
     """Explore a specific Xero API endpoint."""
@@ -158,23 +159,22 @@ def explore(
         credentials.set_default_tenant()
     else:
         credentials.tenant_id = tenant
-    xero = Xero(credentials)
+    client = XeroClient(credentials)
 
-    manager = getattr(xero, endpoint.lower())
+    accounting_endpoint = client.accounting(endpoint)
     items: Iterable[dict[str, Any]]
 
     if id_:
-        items = manager.get(id_)
+        items = accounting_endpoint.get(id_)
     else:
-        filter_options = {
-            OPTION_TRANSFORMS.get(name, name): value
-            for (name, value) in filters.items()
-            if value is not None
-        }
-        if filter_options:
-            items = manager.filter(**filter_options)
-        else:
-            items = manager.all()
+        items = accounting_endpoint.all(
+            since,
+            **{
+                OPTION_TRANSFORMS.get(name, name): value
+                for (name, value) in filters.items()
+                if value is not None
+            },
+        )
 
     show(items, transform, field, newline)
 
@@ -222,7 +222,7 @@ def export(
 ) -> None:
     """Export data from Xero API endpoints."""
     credentials = credentials_from_file(auth_path)
-    xero = Xero(credentials)
+    client = XeroClient(credentials)
 
     all_tenant_data = {t["tenantId"]: t for t in credentials.get_tenants()}
     if not tenant_ids:
@@ -249,7 +249,6 @@ def export(
             counter_manager = enlighten.get_manager()
             for endpoint in endpoints:
                 try:
-                    manager = getattr(xero, endpoint.lower())
                     exporter = EXPORTS[endpoint]
                     counter = counter_manager.counter(
                         desc=f'{tenant_name}: {endpoint}',
@@ -265,7 +264,7 @@ def export(
                         previous,
                         tenant_path.glob(exporter.files) if append else None,
                     )
-                    for row in counter(exporter.items(manager, latest=cursor)):
+                    for row in counter(exporter.items(client.accounting(endpoint), latest=cursor)):
                         files.write(row, tenant_path / exporter.name(row, split), append=append)
                     # Rows must be written out before latest.json says they are there:
                     files.close()

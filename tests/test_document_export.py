@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 from testfixtures import ShouldRaise, compare, replace_in_module
-from xero.exceptions import XeroInternalError
 
-from xerotrust import export
+from xerotrust import client
+from xerotrust.exceptions import XeroResponseError
 
 from .helpers import XERO_API_URL, add_tenants_response, run_cli
 
@@ -107,7 +107,7 @@ def test_document_page_rate_limit(
     page_response(pook, endpoint, 2, [second])
     page_response(pook, endpoint, 3, [])
     sleep = Mock()
-    with replace_in_module(time.sleep, sleep, module=export):
+    with replace_in_module(time.sleep, sleep, module=client):
         run_cli(tmp_path, 'export', endpoint, '--path', str(tmp_path))
     sleep.assert_called_once_with(2)
     output = tmp_path / 'Tenant 1' / f'{endpoint.lower()}.jsonl'
@@ -144,7 +144,7 @@ def test_document_page_failure_preserves_checkpoint(
         reply=500,
         response_json={'Status': 'ERROR'},
     )
-    with ShouldRaise(XeroInternalError) as raised:
+    with ShouldRaise(XeroResponseError) as raised:
         run_cli(tmp_path, 'export', endpoint, '--path', str(tmp_path), '--update')
     compare(checkpoint.read_text(), expected=previous)
     compare(raised.raised.__notes__, expected=[f'while exporting {endpoint!r}'])
