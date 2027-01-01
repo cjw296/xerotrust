@@ -72,6 +72,23 @@ To make a release:
 
 Carthorse should take care of the rest.
 
+Making requests to Xero
+-----------------------
+
+All requests for data go through ``XeroClient`` in ``src/xerotrust/client.py``:
+
+- ``client.get(path)`` makes a request to any of Xero's APIs and returns the response. It
+  refreshes the access token when needed, waits when Xero's rate limits are reached, and raises
+  ``XeroResponseError`` for anything other than a success. Set ``client.tenant_id`` first for
+  anything that belongs to a tenant.
+
+- ``client.accounting(name)`` is for endpoints in the Accounting API. Its ``all`` and ``get``
+  methods return the endpoint's rows, with their dates parsed.
+
+Xero's other APIs, such as Assets and Files, have different response and date formats, so use
+``client.get`` for those instead of adding another HTTP client. Anything that applies to every
+request, such as how rate limits are handled, belongs in ``client.get`` too.
+
 Xero API Documentation
 ----------------------
 
