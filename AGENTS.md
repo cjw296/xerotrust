@@ -35,6 +35,7 @@ from a human who uses the library and will take part in discussing them.
 - Testing: Do not use assert in unit tests when comparing two values, always use textfixtures.compare
 - Testing: When using pytest-insta SnapshotFixture, always call snapshot() as a function, not just snapshot. Use: compare(actual, expected=snapshot())
 - Testing: Maintain 100% test coverage for all code
+- Testing: Mock Xero's responses with pook, never by replacing our own client or its methods
 - Testing: Control dates and times with testfixtures' `mock_datetime`, `mock_date` and `mock_time`, never with hand-written replacements or indirection added for tests
 - Testing: Replace things with testfixtures' `replace_in_module`, `replace_on_class` or `Replacer`, passing the object being replaced, never a dotted path string
 - Testing: Set up files and directories with testfixtures' `TempDir` (the `temp_dir` fixture) using `write`, `dump` and `makedir`. Check a whole export directory with the `check_files` fixture, which supports pytest-insta snapshots; elsewhere check with `TempDir`'s `compare`, `read_text` and `parse`
@@ -49,6 +50,11 @@ from a human who uses the library and will take part in discussing them.
 
 ## Changelog
 - Do not add entries to CHANGELOG.rst; it is generated during release, not in PRs
+
+## Making requests to Xero
+Make all requests for data with `XeroClient` in `src/xerotrust/client.py`, never with another HTTP
+client or a Xero library. Read "Making requests to Xero" in `docs/development.rst` before adding
+support for another endpoint or API.
 
 ## Xero API Documentation
 
